@@ -29,10 +29,14 @@ class GameGenerationError(Exception):
         *,
         errors: list[str] | None = None,
         attempts: int = 0,
+        input_tokens: int = 0,
+        output_tokens: int = 0,
     ) -> None:
         super().__init__(message)
         self.errors = list(errors or [])
         self.attempts = attempts
+        self.input_tokens = input_tokens
+        self.output_tokens = output_tokens
 
 
 def _strip_code_fences(text: str) -> str:
@@ -112,4 +116,6 @@ async def generate_game(
         "AI could not generate a valid game after the repair retry.",
         errors=last_errors,
         attempts=attempts,
+        input_tokens=total_input_tokens,
+        output_tokens=total_output_tokens,
     )

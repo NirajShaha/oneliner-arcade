@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app import connections, db, usage
+from app import connections, db, games, usage
 from app.auth import CurrentUser, JWKSource, JWKSProvider, get_current_user
 from app.config import Settings, get_settings
 from app.crypto import ConnectionCipher
@@ -142,6 +142,8 @@ def create_app(
     application.include_router(connections.router)
     application.include_router(connections.providers_router)
     application.include_router(usage.router)
+    application.include_router(games.router)
+    application.include_router(games.share_router)
 
     return application
 
