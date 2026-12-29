@@ -37,6 +37,23 @@ jobs:
     defaults:
       run:
         working-directory: api
+    env:
+      DATABASE_URL: postgresql+asyncpg://arcade:arcade@localhost:5432/arcade
+      RUN_DB_TESTS: "1"
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: arcade
+          POSTGRES_PASSWORD: arcade
+          POSTGRES_DB: arcade
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U arcade -d arcade"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
@@ -52,5 +69,7 @@ jobs:
         run: uv run ruff format --check .
       - name: Type check
         run: uv run mypy app tests
+      - name: Run migrations
+        run: uv run alembic upgrade head
       - name: Test
         run: uv run pytest

@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     app_env: str = "development"
     git_sha: str = "dev"
     log_level: str = "INFO"
+    database_url: str = "postgresql+asyncpg://arcade:arcade@localhost:5432/arcade"
+    db_connect_timeout_seconds: float = 3.0
 
 
 @lru_cache
