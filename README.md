@@ -4,16 +4,16 @@
 
 Project 3 portfolio build — Python/FastAPI backend + Next.js 16.5 / Tailwind v4 / shadcn frontend + AI connections with per-user encrypted keys, usage limits and an eval harness.
 
-> **Status:** Session 2 — API scaffold, PostgreSQL + Alembic, `/healthz` + `/readyz`, structured JSON logs with request IDs and CI are in place. Product features are built session by session (see [`PROGRESS.md`](PROGRESS.md)).
+> **Status:** Session 3 — API scaffold, PostgreSQL + Alembic, Next.js 16.5 + Tailwind v4 + shadcn, Better Auth (email/password + Google + GitHub), JWT/JWKS bridge and CI are in place. Game features are built session by session (see [`PROGRESS.md`](PROGRESS.md)).
 
 ## Stack
 
 - **API:** Python 3.15, `uv`, FastAPI, Pydantic v2, `pydantic-settings`, httpx, structlog
 - **Database:** PostgreSQL 17 (Docker Compose locally), SQLAlchemy 2 async + asyncpg, Alembic migrations
-- **Frontend (Session 3+):** Next.js 16.5 App Router, React 19, Tailwind CSS v4, shadcn/ui
-- **App auth (Session 3+):** Better Auth — email/password, Google, GitHub; JWT/JWKS verified by FastAPI
-- **AI providers (BYOK):** OpenAI, Gemini, Anthropic Claude, OpenRouter, OpenCode, Command Code, Cloudflare Workers AI, NVIDIA NIM, custom OpenAI-compatible
-- **Ops:** Docker Compose, GitHub Actions CI, gitleaks, Trivy (later), stateless API + Postgres
+- **Frontend:** Next.js 16.5 App Router, React 19, Tailwind CSS v4, shadcn/ui, Lucide icons, Sonner
+- **App auth:** Better Auth 1.7 — email/password, Google, GitHub; Drizzle auth schema in the Postgres `auth` schema; JWT plugin (EdDSA keys + JWKS) for FastAPI
+- **AI providers (BYOK, planned next sessions):** OpenAI, Gemini, Anthropic Claude, OpenRouter, OpenCode, Command Code, Cloudflare Workers AI, NVIDIA NIM, custom OpenAI-compatible
+- **Ops:** Docker Compose, GitHub Actions CI (gitleaks + API tests + web checks + auth smoke), stateless API + Postgres
 
 ## Planned architecture
 
@@ -21,7 +21,7 @@ Project 3 portfolio build — Python/FastAPI backend + Next.js 16.5 / Tailwind v
 flowchart LR
   B[Browser<br/>Next.js 16.5 + shadcn] --> N[Next.js server<br/>Better Auth + API proxy]
   N -->|short-lived JWT via JWKS| API[FastAPI<br/>games, connections, usage]
-  N --> AUTH[(Postgres auth schema<br/>Better Auth — Session 3)]
+  N --> AUTH[(Postgres auth schema<br/>Better Auth — user, session, account, verification, jwks)]
   API --> PG[(Postgres app schema<br/>games, themes, votes, usage, connections)]
   API -->|user's key, per request| P[AI providers]
   B --> G[Canvas game engine<br/>runs in browser]
@@ -30,12 +30,19 @@ flowchart LR
 
 Key decisions are recorded in [`docs/adr/0001-architecture.md`](docs/adr/0001-architecture.md).
 
-## Quick start (API)
+## Quick start (API + web)
 
-Prerequisites: Docker Desktop and [`uv`](https://docs.astral.sh/uv/) (repo uses Python 3.15).
+Prerequisites: Docker Desktop, [`uv`](https://docs.astral.sh/uv/) (Python 3.15) and [Bun](https://bun.sh) 1.5+.
+
+### 1. Start Postgres
 
 ```powershell
 docker compose up -d postgres
+```
+
+### 2. Start the API
+
+```powershell
 cd api
 uv sync --frozen
 Copy-Item .env.example .env
@@ -59,14 +66,57 @@ Interactive API docs: http://127.0.0.1:8000/docs
 
 Every response includes `X-Request-Id` (an incoming valid `X-Request-Id` is echoed; otherwise a new 32-char id is generated). The API writes one JSON log line per request with `request_id`, `method`, `path`, `status_code` and `duration_ms`.
 
+### 3. Start the web app
+
+In a second terminal:
+
+```powershell
+cd web
+bun install --frozen-lockfile
+Copy-Item .env.example .env.local
+bun run db:migrate
+bun run dev
+```
+
+Open http://localhost:3000. Create an account with email/password, or configure Google/GitHub OAuth (below). Better Auth tables are created in the Postgres `auth` schema by Drizzle (`bun run db:migrate`); FastAPI's `public` schema stays owned by Alembic.
+
+#### Optional: Google and GitHub login
+
+Create OAuth apps and set the redirect URIs:
+
+| Provider | Authorized redirect URI | Env vars in `web/.env.local` |
+|---|---|---|
+| GitHub OAuth App | `http://localhost:3000/api/auth/callback/github` | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` |
+| Google OAuth Web Client | `http://localhost:3000/api/auth/callback/google` | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
+
+Buttons appear automatically when both env vars for a provider are set. Email/password works without any OAuth app.
+
+### Auth endpoints (Better Auth, under `/api/auth/*`)
+
+| Path | Purpose |
+|---|---|
+| `POST /api/auth/sign-up/email` | Register with name, email, password |
+| `POST /api/auth/sign-in/email` | Login with email + password |
+| `POST /api/auth/sign-out` | Clear session |
+| `GET /api/auth/get-session` | Current user + session from HttpOnly cookie |
+| `GET /api/auth/token` | Short-lived EdDSA JWT for FastAPI (`Authorization: Bearer`) |
+| `GET /api/auth/jwks` | Public keys FastAPI uses to verify those JWTs |
+
 ## Checks
 
 ```powershell
+# API
 cd api
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy app tests
 uv run pytest
+
+# Web
+cd ..\web
+bun run lint
+bun run typecheck
+bun run build
 ```
 
 `pytest` runs 9 unit tests + 1 Postgres integration test (skipped unless `RUN_DB_TESTS=1`). To run the integration test locally:
@@ -79,9 +129,23 @@ $env:RUN_DB_TESTS = "1"
 uv run pytest
 ```
 
-CI spins up a Postgres 17 service, runs the same lint/type checks, runs `alembic upgrade head`, then runs pytest with `RUN_DB_TESTS=1`. The gitleaks secret scan also runs on every PR and push to `main`.
+Auth smoke test (needs the web server running on port 3000):
 
-## Environment variables (API)
+```powershell
+cd web
+bun run auth:smoke
+```
+
+It signs up a synthetic user, checks the session, mints a JWT, verifies it against `/api/auth/jwks` (issuer, audience, signature), signs out, signs back in, and prints one line per check.
+
+CI runs two jobs against Postgres 17 services:
+- **API:** ruff, mypy, `alembic upgrade head`, pytest with `RUN_DB_TESTS=1`.
+- **Web:** `bun install --frozen-lockfile`, lint, typecheck, Drizzle migrate, build, standalone server + `bun run auth:smoke`.
+- **Secret scan:** gitleaks on full history.
+
+## Environment variables
+
+### API (`api/.env`)
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -91,7 +155,18 @@ CI spins up a Postgres 17 service, runs the same lint/type checks, runs `alembic
 | `DATABASE_URL` | `postgresql+asyncpg://arcade:arcade@localhost:5432/arcade` | Async Postgres URL (local dev defaults match `docker-compose.yml`) |
 | `DB_CONNECT_TIMEOUT_SECONDS` | `3` | Connection/pool timeout for readiness checks |
 
-More variables (Better Auth, token encryption, provider settings) are added in the sessions that introduce them.
+### Web (`web/.env.local`)
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DATABASE_URL` | `postgresql://arcade:arcade@localhost:5432/arcade` | Postgres URL for Better Auth + Drizzle (`postgresql+asyncpg://` is normalised automatically) |
+| `BETTER_AUTH_SECRET` | local dev fallback | Better Auth signing/cookie secret — replace with `openssl rand -base64 32` |
+| `BETTER_AUTH_URL` | `http://localhost:3000` | Public origin used for OAuth callbacks and JWT `iss`/`aud` |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | empty | Enable GitHub login when both set |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | empty | Enable Google login when both set |
+| `API_URL` | `http://localhost:8000` | FastAPI base URL used by `/api/arcade/*` rewrites |
+
+More variables (token encryption, provider settings, usage limits) are added in the sessions that introduce them.
 
 ## Documentation
 
