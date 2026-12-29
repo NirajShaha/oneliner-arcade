@@ -87,25 +87,47 @@ export interface UpdateConnectionInput {
 export type GameRecordStatus = "draft" | "unlisted" | "published" | "removed";
 export type Derivation = "tweak" | "remix";
 
-export interface GameRecord {
-  id: string;
+export interface PublicGameRecord {
   slug: string;
-  status: GameRecordStatus;
   title: string;
   tagline: string;
   template: GameTemplate;
-  prompt: string;
   spec: GameSpec;
   creator_name: string;
   plays: number;
   likes: number;
-  parent_game_id: string | null;
   parent_slug: string | null;
   derivation: Derivation | null;
-  share_path: string;
-  created_at: string;
-  updated_at: string;
   published_at: string | null;
+  created_at: string;
+}
+
+export interface GameRecord extends PublicGameRecord {
+  id: string;
+  status: GameRecordStatus;
+  prompt: string;
+  parent_game_id: string | null;
+  share_path: string;
+  updated_at: string;
+}
+
+export interface GameListResponse {
+  items: GameRecord[];
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+}
+
+export interface PlayCountResponse {
+  slug: string;
+  plays: number;
+}
+
+export interface LikeToggleResponse {
+  slug: string;
+  liked: boolean;
+  likes: number;
 }
 
 export interface GenerateGameInput {
@@ -162,8 +184,42 @@ export interface UsageSummary {
   alerts: UsageAlert[];
 }
 
+export interface UsageLimitsInput {
+  monthly_token_limit: number | null;
+  daily_generation_limit: number | null;
+  monthly_generation_limit: number | null;
+  alert_threshold: number;
+}
+
+export interface UsageEvent {
+  id: string;
+  connection_id: string | null;
+  provider: string;
+  model: string;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  estimated: boolean;
+  latency_ms: number;
+  status: "pending" | "ok" | "error";
+  created_at: string;
+}
+
+export interface UsageEventListResponse {
+  items: UsageEvent[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface MyGamesQuery {
+  page?: number;
+  pageSize?: number;
+  status?: GameRecordStatus;
+}
+
 interface RequestOptions {
-  token: string;
+  token?: string;
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   signal?: AbortSignal;
@@ -237,9 +293,11 @@ export async function arcadeRequest<T>(
   options: RequestOptions,
 ): Promise<T> {
   const headers: Record<string, string> = {
-    Authorization: `Bearer ${options.token}`,
     Accept: "application/json",
   };
+  if (options.token) {
+    headers.Authorization = `Bearer ${options.token}`;
+  }
   const init: RequestInit = {
     method: options.method ?? "GET",
     headers,
@@ -385,4 +443,171 @@ export function getUsageSummary(
   signal?: AbortSignal,
 ): Promise<UsageSummary> {
   return arcadeRequest<UsageSummary>("/usage/summary", { token, signal });
+}
+
+function buildQuery(params: Record<string, string | number | null | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null || value === "") continue;
+    search.set(key, String(value));
+  }
+  const text = search.toString();
+  return text ? `?${text}` : "";
+}
+
+function gamePath(id: string): string {
+  return `/games/${encodeURIComponent(id)}`;
+}
+
+export function getPublicGame(
+  slug: string,
+  signal?: AbortSignal,
+): Promise<PublicGameRecord> {
+  return arcadeRequest<PublicGameRecord>(
+    `/share/games/${encodeURIComponent(slug)}`,
+    { signal },
+  );
+}
+
+export function recordGamePlay(
+  slug: string,
+  signal?: AbortSignal,
+): Promise<PlayCountResponse> {
+  return arcadeRequest<PlayCountResponse>(
+    `/share/games/${encodeURIComponent(slug)}/play`,
+    { method: "POST", signal },
+  );
+}
+
+export function toggleGameLike(
+  token: string,
+  slug: string,
+  signal?: AbortSignal,
+): Promise<LikeToggleResponse> {
+  return arcadeRequest<LikeToggleResponse>(
+    `/share/games/${encodeURIComponent(slug)}/like`,
+    { token, method: "POST", signal },
+  );
+}
+
+export function remixGame(
+  token: string,
+  slug: string,
+  signal?: AbortSignal,
+): Promise<GameRecord> {
+  return arcadeRequest<GameRecord>(
+    `/share/games/${encodeURIComponent(slug)}/remix`,
+    { token, method: "POST", signal },
+  );
+}
+
+export function listMyGames(
+  token: string,
+  query: MyGamesQuery = {},
+  signal?: AbortSignal,
+): Promise<GameListResponse> {
+  const suffix = buildQuery({
+    page: query.page ?? 1,
+    page_size: query.pageSize ?? 12,
+    status: query.status,
+  });
+  return arcadeRequest<GameListResponse>(`/games${suffix}`, { token, signal });
+}
+
+export function publishGame(
+  token: string,
+  gameId: string,
+  signal?: AbortSignal,
+): Promise<GameRecord> {
+  return arcadeRequest<GameRecord>(`${gamePath(gameId)}/publish`, {
+    token,
+    method: "POST",
+    signal,
+  });
+}
+
+export function unpublishGame(
+  token: string,
+  gameId: string,
+  signal?: AbortSignal,
+): Promise<GameRecord> {
+  return arcadeRequest<GameRecord>(`${gamePath(gameId)}/unpublish`, {
+    token,
+    method: "POST",
+    signal,
+  });
+}
+
+export function deleteGame(
+  token: string,
+  gameId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  return arcadeRequest<void>(gamePath(gameId), {
+    token,
+    method: "DELETE",
+    signal,
+  });
+}
+
+export function putUsageLimits(
+  token: string,
+  input: UsageLimitsInput,
+  signal?: AbortSignal,
+): Promise<UsageLimits> {
+  return arcadeRequest<UsageLimits>("/usage/limits", {
+    token,
+    method: "PUT",
+    body: input,
+    signal,
+  });
+}
+
+export function deleteUsageLimits(
+  token: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  return arcadeRequest<void>("/usage/limits", {
+    token,
+    method: "DELETE",
+    signal,
+  });
+}
+
+export function listUsageEvents(
+  token: string,
+  query: { limit?: number; offset?: number } = {},
+  signal?: AbortSignal,
+): Promise<UsageEventListResponse> {
+  const suffix = buildQuery({
+    limit: query.limit ?? 20,
+    offset: query.offset ?? 0,
+  });
+  return arcadeRequest<UsageEventListResponse>(`/usage/events${suffix}`, {
+    token,
+    signal,
+  });
+}
+
+export function listUsageAlerts(
+  token: string,
+  query: { limit?: number; unacknowledgedOnly?: boolean } = {},
+  signal?: AbortSignal,
+): Promise<UsageAlert[]> {
+  const suffix = buildQuery({
+    limit: query.limit ?? 20,
+    unacknowledged_only: query.unacknowledgedOnly ? "true" : undefined,
+  });
+  return arcadeRequest<UsageAlert[]>(`/usage/alerts${suffix}`, { token, signal });
+}
+
+export function acknowledgeUsageAlert(
+  token: string,
+  alertId: string,
+  signal?: AbortSignal,
+): Promise<UsageAlert> {
+  return arcadeRequest<UsageAlert>(
+    `/usage/alerts/${encodeURIComponent(alertId)}/acknowledge`,
+    { token, method: "POST", signal },
+  );
 }

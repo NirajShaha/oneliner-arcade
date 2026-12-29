@@ -120,6 +120,9 @@ export function AccountView({ user }: { user: AccountUser }) {
               <Gamepad2 className="size-4" /> Open play studio
             </Link>
           </Button>
+          <Button asChild variant="outline">
+            <Link href="/dashboard">Dashboard</Link>
+          </Button>
           <Button variant="outline" onClick={() => void signOut()}>
             <LogOut className="size-4" /> Sign out
           </Button>

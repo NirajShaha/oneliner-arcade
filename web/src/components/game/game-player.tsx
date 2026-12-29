@@ -60,6 +60,8 @@ interface GamePlayerProps {
   className?: string;
   /** Injectable RNG for deterministic tests/replays; defaults to Math.random. */
   random?: () => number;
+  /** Called whenever a round starts (Play now, Play again, Space/Enter on ready). */
+  onGameStart?: () => void;
   onGameEnd?: (result: { status: "won" | "lost"; score: number }) => void;
 }
 
@@ -217,6 +219,7 @@ export function GamePlayer(props: GamePlayerProps) {
       spec={props.spec}
       className={props.className}
       random={props.random}
+      onGameStart={props.onGameStart}
       onGameEnd={props.onGameEnd}
     />
   );
@@ -226,10 +229,17 @@ interface PlayableGameProps {
   spec: PlayableGameSpec;
   className?: string;
   random?: () => number;
+  onGameStart?: () => void;
   onGameEnd?: (result: { status: "won" | "lost"; score: number }) => void;
 }
 
-function PlayableGame({ spec, className, random, onGameEnd }: PlayableGameProps) {
+function PlayableGame({
+  spec,
+  className,
+  random,
+  onGameStart,
+  onGameEnd,
+}: PlayableGameProps) {
   const palette = spec.palette;
   const templateName = templateLabel(spec.template);
 
@@ -244,6 +254,7 @@ function PlayableGame({ spec, className, random, onGameEnd }: PlayableGameProps)
   const runningRef = useRef(false);
   const audioRef = useRef<ReturnType<typeof createGameAudio> | null>(null);
   const randomRef = useRef<(() => number) | null>(random ?? null);
+  const onStartRef = useRef(onGameStart ?? null);
   const onEndRef = useRef(onGameEnd ?? null);
 
   const [status, setStatus] = useState<GameStatus>("ready");
@@ -253,6 +264,10 @@ function PlayableGame({ spec, className, random, onGameEnd }: PlayableGameProps)
   useEffect(() => {
     randomRef.current = random ?? null;
   }, [random]);
+
+  useEffect(() => {
+    onStartRef.current = onGameStart ?? null;
+  }, [onGameStart]);
 
   useEffect(() => {
     onEndRef.current = onGameEnd ?? null;
@@ -356,6 +371,7 @@ function PlayableGame({ spec, className, random, onGameEnd }: PlayableGameProps)
     inputRef.current = createInput();
     stateRef.current = next;
     startGame(next);
+    onStartRef.current?.();
     setStatus(next.status);
     setHud(getHud(next, spec));
     draw();

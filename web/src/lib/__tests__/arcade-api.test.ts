@@ -2,13 +2,26 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
 import {
   ArcadeApiError,
+  acknowledgeUsageAlert,
   createConnection,
   deleteConnection,
+  deleteGame,
+  deleteUsageLimits,
   generateGame,
+  getPublicGame,
   getUsageSummary,
   listConnections,
+  listMyGames,
   listProviders,
+  listUsageAlerts,
+  listUsageEvents,
+  publishGame,
+  putUsageLimits,
+  recordGamePlay,
+  remixGame,
   testConnection,
+  toggleGameLike,
+  unpublishGame,
   updateConnection,
 } from "../arcade-api";
 
@@ -380,5 +393,129 @@ describe("arcade api errors", () => {
     await expect(listConnections("tok", new AbortController().signal)).rejects.toMatchObject({
       name: "AbortError",
     });
+  });
+});
+
+describe("public share, games and dashboard endpoints", () => {
+  test("public share endpoints do not send an Authorization header", async () => {
+    installFetch((call) => {
+      if (call.url === "/api/arcade/share/games/my-game") {
+        return json({ slug: "my-game", title: "My Game" });
+      }
+      if (call.url === "/api/arcade/share/games/my-game/play") {
+        return json({ slug: "my-game", plays: 8 });
+      }
+      return json({}, 404);
+    });
+    const game = await getPublicGame("my-game");
+    expect(game.title).toBe("My Game");
+    const played = await recordGamePlay("my-game");
+    expect(played.plays).toBe(8);
+    expect(calls[0]?.method).toBe("GET");
+    expect(calls[1]?.method).toBe("POST");
+    for (const call of calls) {
+      expect(call.headers.get("Authorization")).toBeNull();
+    }
+  });
+
+  test("like and remix send the bearer token to the slug routes", async () => {
+    installFetch((call) => {
+      if (call.url.endsWith("/like")) {
+        return json({ slug: "game-1", liked: true, likes: 3 });
+      }
+      return json({ id: "draft-1", slug: "game-1-copy", status: "draft" }, 201);
+    });
+    const like = await toggleGameLike("jwt", "game-1");
+    expect(like).toEqual({ slug: "game-1", liked: true, likes: 3 });
+    const remix = await remixGame("jwt", "game-1");
+    expect(remix.slug).toBe("game-1-copy");
+    expect(calls[0]?.url).toBe("/api/arcade/share/games/game-1/like");
+    expect(calls[1]?.url).toBe("/api/arcade/share/games/game-1/remix");
+    expect(calls[0]?.headers.get("Authorization")).toBe("Bearer jwt");
+    expect(calls[1]?.headers.get("Authorization")).toBe("Bearer jwt");
+  });
+
+  test("listMyGames builds query parameters and omits empty status", async () => {
+    installFetch(() => json({ items: [], total: 0, page: 1, page_size: 6, pages: 0 }));
+    await listMyGames("tok");
+    await listMyGames("tok", { page: 2, pageSize: 6, status: "published" });
+    expect(calls[0]?.url).toBe("/api/arcade/games?page=1&page_size=12");
+    expect(calls[1]?.url).toBe(
+      "/api/arcade/games?page=2&page_size=6&status=published",
+    );
+  });
+
+  test("publish, unpublish and delete game use the expected routes", async () => {
+    installFetch((call) => {
+      if (call.method === "DELETE") return new Response(null, { status: 204 });
+      return json({ id: "g 1", status: call.method === "POST" ? "published" : "unlisted" });
+    });
+    await publishGame("tok", "g 1");
+    await unpublishGame("tok", "g 1");
+    await expect(deleteGame("tok", "g 1")).resolves.toBeUndefined();
+    expect(calls[0]?.url).toBe("/api/arcade/games/g%201/publish");
+    expect(calls[0]?.method).toBe("POST");
+    expect(calls[1]?.url).toBe("/api/arcade/games/g%201/unpublish");
+    expect(calls[2]?.url).toBe("/api/arcade/games/g%201");
+    expect(calls[2]?.method).toBe("DELETE");
+    expect(calls[0]?.headers.get("Authorization")).toBe("Bearer tok");
+  });
+
+  test("usage limits put sends all fields and delete handles 204", async () => {
+    installFetch((call) => {
+      if (call.method === "PUT") {
+        return json({
+          monthly_token_limit: 5000,
+          daily_generation_limit: 2,
+          monthly_generation_limit: null,
+          alert_threshold: 0.6,
+          updated_at: "2026-12-29T12:00:00Z",
+        });
+      }
+      return new Response(null, { status: 204 });
+    });
+    const saved = await putUsageLimits("tok", {
+      monthly_token_limit: 5000,
+      daily_generation_limit: 2,
+      monthly_generation_limit: null,
+      alert_threshold: 0.6,
+    });
+    expect(saved.alert_threshold).toBe(0.6);
+    expect(calls[0]?.method).toBe("PUT");
+    expect(calls[0]?.url).toBe("/api/arcade/usage/limits");
+    expect(calls[0]?.body).toEqual({
+      monthly_token_limit: 5000,
+      daily_generation_limit: 2,
+      monthly_generation_limit: null,
+      alert_threshold: 0.6,
+    });
+    await expect(deleteUsageLimits("tok")).resolves.toBeUndefined();
+    expect(calls[1]?.method).toBe("DELETE");
+    expect(calls[1]?.url).toBe("/api/arcade/usage/limits");
+  });
+
+  test("usage events, alerts and acknowledge use expected query/route", async () => {
+    installFetch((call) => {
+      if (call.url.startsWith("/api/arcade/usage/events")) {
+        return json({ items: [], total: 0, limit: 5, offset: 0 });
+      }
+      if (call.url.startsWith("/api/arcade/usage/alerts")) {
+        return json([{ id: "a1", metric: "monthly_tokens" }]);
+      }
+      return json({
+        id: "a1",
+        metric: "monthly_tokens",
+        acknowledged_at: "2026-12-29T12:00:00Z",
+      });
+    });
+    await listUsageEvents("tok", { limit: 5, offset: 10 });
+    await listUsageAlerts("tok", { limit: 10, unacknowledgedOnly: true });
+    await acknowledgeUsageAlert("tok", "a1");
+    expect(calls[0]?.url).toBe("/api/arcade/usage/events?limit=5&offset=10");
+    expect(calls[1]?.url).toBe(
+      "/api/arcade/usage/alerts?limit=10&unacknowledged_only=true",
+    );
+    expect(calls[2]?.url).toBe("/api/arcade/usage/alerts/a1/acknowledge");
+    expect(calls[2]?.method).toBe("POST");
   });
 });
