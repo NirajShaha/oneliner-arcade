@@ -162,6 +162,8 @@ async def test_generate_raises_after_failed_repair_and_reports_attempts() -> Non
     assert error.attempts == 2
     assert len(error.errors) == 1
     assert "not valid JSON" in error.errors[0]
+    assert error.input_tokens == 20
+    assert error.output_tokens == 40
     assert len(provider.requests) == 2
 
 
@@ -173,6 +175,8 @@ async def test_generate_can_disable_repair_retry() -> None:
         await generate_game(provider, "A cat catches samosas", max_repairs=0)
 
     assert exc_info.value.attempts == 1
+    assert exc_info.value.input_tokens == 10
+    assert exc_info.value.output_tokens == 20
     assert len(provider.requests) == 1
 
 

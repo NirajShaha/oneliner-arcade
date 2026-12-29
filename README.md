@@ -4,7 +4,7 @@
 
 Project 3 portfolio build — Python/FastAPI backend + Next.js 16.5 / Tailwind v4 / shadcn frontend + AI connections with per-user encrypted keys, usage limits and an eval harness.
 
-> **Status:** Session 8 — API scaffold, PostgreSQL + Alembic, Next.js 16.5 + Tailwind v4 + shadcn, Better Auth (email/password + Google + GitHub), FastAPI JWKS JWT verification (`/api/me`), Next proxy protection, strict GameSpec schemas for 4 templates, playability simulator, prompt builder, deterministic mock provider, real provider adapters (OpenAI-compatible, Gemini, Anthropic, Command Code), schema-validation repair retry, encrypted per-user AI connections API (AES-256-GCM), masked keys, test connection, provider/model presets, and server-side usage limits/alerts (usage events, limits CRUD, 80% alerts, atomic pre-call hard stop, usage summary) are in place. Game generation/publish APIs and the game UI come next (see [`PROGRESS.md`](PROGRESS.md)).
+> **Status:** Session 9a — API scaffold, PostgreSQL + Alembic, Next.js 16.5 + Tailwind v4 + shadcn, Better Auth (email/password + Google + GitHub), FastAPI JWKS JWT verification (`/api/me`), Next proxy protection, strict GameSpec schemas for 4 templates, playability simulator, prompt builder, deterministic mock provider, real provider adapters (OpenAI-compatible, Gemini, Anthropic, Command Code), schema-validation repair retry, encrypted per-user AI connections API (AES-256-GCM), masked keys, test connection, provider/model presets, server-side usage limits/alerts (usage events, limits CRUD, 80% alerts, atomic pre-call hard stop, usage summary), and game generation/publish/share/tweak/remix APIs with unique slugs are in place. Daily themes, gallery, votes/leaderboard and the game UI come next (see [`PROGRESS.md`](PROGRESS.md)).
 
 ## Stack
 
@@ -210,7 +210,32 @@ Tokens are metered from actual provider usage after the call, so the **token** l
 
 **Schema (`0003_usage`):** `usage_limits` (PK `user_id`, three nullable limit columns with positive checks, `alert_threshold` default 0.8, timestamps), `usage_events` (UUID PK, `user_id`, nullable `connection_id` FK → `connections.id` `ON DELETE SET NULL`, `provider`, `model`, `input_tokens`, `output_tokens`, `total_tokens`, `estimated`, `latency_ms`, `status` pending/ok/error, `created_at`; index `(user_id, created_at)`), `usage_alerts` (UUID PK, `user_id`, `metric`, `period` `YYYY-MM-DD`/`YYYY-MM`, `threshold`, `triggered_at`, `acknowledged_at`; unique `(user_id, metric, period)`).
 
-**Tests:** **200 unit tests + 4 Postgres integration tests (204 total)**. Session 8 adds 36 tests: pure limits/period logic (8: UTC day/month boundaries, timezone offsets, ratios, inclusive 80% threshold, 100% blocked, default threshold, error messages), usage API with an in-memory store (26: auth, limits CRUD/replacement/validation/isolation, summary transitions, 80% alert vs 100% block, token overshoot block, monthly generation block, pending/error events, reservation single-use/scoping/clamping, events pagination/isolation, alert lowering/ack/idempotency/scope/history, previous-month exclusion, alert query validation), and 2 real-Postgres tests: full limits/summary/events/alerts/ack/delete flow with previous-month exclusion and alert dedupe, plus 8 concurrent reservations with `daily_generation_limit=1` proving exactly 1 succeeds and 7 are blocked.
+**Tests:** Session 8 added 36 tests: pure limits/period logic (8: UTC day/month boundaries, timezone offsets, ratios, inclusive 80% threshold, 100% blocked, default threshold, error messages), usage API with an in-memory store (26: auth, limits CRUD/replacement/validation/isolation, summary transitions, 80% alert vs 100% block, token overshoot block, monthly generation block, pending/error events, reservation single-use/scoping/clamping, events pagination/isolation, alert lowering/ack/idempotency/scope/history, previous-month exclusion, alert query validation), and 2 real-Postgres tests: full limits/summary/events/alerts/ack/delete flow with previous-month exclusion and alert dedupe, plus 8 concurrent reservations with `daily_generation_limit=1` proving exactly 1 succeeds and 7 are blocked.
+
+### Games generation, publishing and sharing (Session 9a)
+
+`/api/games*` routes require the Bearer JWT and only work on the caller's own games/connections. `/api/share/games/{slug}` and `/play` are public.
+
+| Method | Path | Behaviour |
+|---|---|---|
+| `POST` | `/api/games/generate` | Body `{connection_id, prompt, template_hint?, model?}` → generates through the user's encrypted connection and saves a `draft` → `201`; consumes 1 generation + actual tokens |
+| `GET` | `/api/games?page=1&page_size=12&status=` | My games, newest first; excludes `removed` unless filtered; returns `{items, total, page, page_size, pages}` (`page_size` 1–50) |
+| `GET` | `/api/games/{id}` | My game in any status (includes own prompt + spec); another user's id → `404` |
+| `POST` | `/api/games/{id}/tweak` | Body `{connection_id, tweak, template_hint?, model?}` → AI variation using idea `<original prompt> Change requested: <tweak>` (combined ≤ 500 chars), saved as a new draft with `parent_game_id`, `parent_slug`, `derivation: "tweak"`; consumes usage; template defaults to the parent's template |
+| `POST` | `/api/games/{id}/publish` | `draft`/`unlisted` → `published`, sets `published_at` (idempotent while published); `removed` → `409` |
+| `POST` | `/api/games/{id}/unpublish` | `published` → `unlisted`, clears `published_at`; otherwise `409` |
+| `DELETE` | `/api/games/{id}` | Soft-delete → `removed` (`204`, idempotent); hidden from share/play and the default list; owner can still read it and filter `status=removed` |
+| `GET` | `/api/share/games/{slug}` | Public (no auth) for `published` or `unlisted`; returns `slug`, `title`, `tagline`, `template`, `spec`, `creator_name`, `plays`, `likes`, `parent_slug`, `derivation`, `published_at`, `created_at` — never `prompt`, `user_id` or internal `id`; draft/removed/unknown → `404` |
+| `POST` | `/api/share/games/{slug}/play` | Public; atomically increments `plays` and returns `{slug, plays}` |
+| `POST` | `/api/share/games/{slug}/remix` | Auth; copies a public game into my library as a `draft` with a new slug, caller as `creator_name`, `parent_game_id`/`parent_slug` set, `derivation: "remix"`; **no provider call and no usage consumed**; draft/removed/unknown → `404` |
+
+**Generation path (`POST /api/games/generate` and `/tweak`):** validate prompt (`normalize_idea`, 3–500 chars) → load owned connection (`404`) → `reserve_generation` (**429** `{code: "usage_limit_reached", message, blocked}` before any key decrypt/provider call) → decrypt connection key in memory → build adapter via factory (`session_id=<connection id>`, 60 s timeout) → `generate_game()` (schema + playability + one repair retry) → `finish_generation()` **exactly once** for every outcome. Prompt validation and connection lookup happen before the reservation, so they never consume usage. Provider errors → `400` for `auth_error`/`config_error`/`bad_request`/`not_found`, `502` for retryable/upstream/invalid-response codes with `{code, message, retryable}`; invalid model output → `422` `{code: "generation_failed", message, errors}` with accumulated tokens recorded as an `error` event; unreadable stored key → `409`; any unexpected exception finalizes the reservation as `error` before re-raising. Completed events store actual input/output tokens and latency; failed calls with no provider usage store `estimated: true`.
+
+**Slugs and ownership:** `make_slug(title)` = URL-safe lowercase title (up to 40 chars, non-alphanumerics collapsed to `-`, fallback `game`) + `-` + random 8-hex suffix. Slugs are unique (`uq_games_slug`); creation retries a new suffix up to 5 times on conflict, then returns `500`. Share links use `/g/{slug}` (frontend page lands later). `creator_name` comes from the JWT `name` claim, whitespace-normalized to 80 chars, fallback `Arcade player`.
+
+**Schema (`0004_games`):** `games` — UUID `id`, unique `slug`, `user_id`, `creator_name`, `title`, `prompt`, `template`, `spec` JSONB, `status` (`draft`/`unlisted`/`published`/`removed`), `plays`, `likes`, self-FK `parent_game_id` (`ON DELETE SET NULL`), `parent_slug`, `derivation` (`tweak`/`remix`), timestamps, `published_at`; checks on status/template/counters/derivation; indexes on `(user_id, created_at)`, `(status, published_at)`, `parent_game_id`. Specs are stored only after `GameSpec` validation + playability; remix re-validates the stored spec before copying.
+
+**Tests:** **229 unit tests + 6 Postgres integration tests (235 total)**. Session 9a adds 31 tests (29 unit + 2 Postgres): slug/creator-name rules, generate success (factory key/model/session/timeout, provider prompt, usage event, summary, response shape), validation before usage, owned-connection/payload checks, default vs override model, hard stop `429` before provider call for generate and tweak, 10 provider-error→status/usage mappings, factory error, invalid model output with token totals, decrypt failure, unexpected exception finalization, tweak linking/template override/usage, tweak bad-input rejections without usage, publish/unpublish/delete/share/play lifecycle, remix copy without usage/provider call and draft/removed/unknown scoping, slug collision retry and exhaustion, creator-name fallback, my-games pagination/filter/isolation, usage summary reflection, plus 2 real-Postgres tests: full generate→publish→play→tweak→remix→list→delete flow (JSONB spec + usage + FK), and slug uniqueness/`ON DELETE SET NULL` behavior.
 
 ## Checks
 
@@ -229,7 +254,7 @@ bun run typecheck
 bun run build
 ```
 
-`pytest` runs 200 unit tests + 4 Postgres integration tests (skipped unless `RUN_DB_TESTS=1`). To run the integration tests locally:
+`pytest` runs 229 unit tests + 6 Postgres integration tests (skipped unless `RUN_DB_TESTS=1`). To run the integration tests locally:
 
 ```powershell
 docker compose up -d postgres
@@ -256,7 +281,7 @@ bun run auth:smoke
 That additionally calls `GET /api/me` with the minted JWT (expects `200` + same user) and without a token (expects `401`).
 
 CI runs two jobs against Postgres 17 services:
-- **API:** ruff, mypy, `alembic upgrade head`, pytest with `RUN_DB_TESTS=1` (200 unit tests incl. auth edge cases, GameSpec validation, simulator, prompt builder, mock provider, provider contract tests, repair retry, encryption, connections API, usage limits/events/alerts + 4 Postgres tests = 204).
+- **API:** ruff, mypy, `alembic upgrade head`, pytest with `RUN_DB_TESTS=1` (229 unit tests incl. auth edge cases, GameSpec validation, simulator, prompt builder, mock provider, provider contract tests, repair retry, encryption, connections API, usage limits/events/alerts, games generate/publish/share/tweak/remix + 6 Postgres tests = 235).
 - **Web:** `bun install --frozen-lockfile`, lint, typecheck, Drizzle migrate, build, standalone server + `bun run auth:smoke` (incl. Next proxy and JWKS checks).
 - **Secret scan:** gitleaks on full history.
 

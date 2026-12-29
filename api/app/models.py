@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -16,6 +17,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -191,3 +193,82 @@ class UsageAlert(Base):
         nullable=False,
     )
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Game(Base):
+    """A generated game: validated GameSpec JSON plus owner, slug and share state."""
+
+    __tablename__ = "games"
+    __table_args__ = (
+        UniqueConstraint("slug", name="uq_games_slug"),
+        CheckConstraint(
+            "status IN ('draft', 'unlisted', 'published', 'removed')",
+            name="ck_games_status",
+        ),
+        CheckConstraint(
+            "template IN ('catcher', 'runner', 'whack', 'match')",
+            name="ck_games_template",
+        ),
+        CheckConstraint("plays >= 0 AND likes >= 0", name="ck_games_counters_non_negative"),
+        CheckConstraint(
+            "derivation IS NULL OR derivation IN ('tweak', 'remix')",
+            name="ck_games_derivation",
+        ),
+        CheckConstraint(
+            "parent_game_id IS NULL OR derivation IS NOT NULL",
+            name="ck_games_parent_derivation",
+        ),
+        Index("ix_games_user_created", "user_id", "created_at"),
+        Index("ix_games_status_published", "status", "published_at"),
+        Index("ix_games_parent_game_id", "parent_game_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    slug: Mapped[str] = mapped_column(String(64), nullable=False)
+    user_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    creator_name: Mapped[str] = mapped_column(
+        String(80),
+        nullable=False,
+        default="Arcade player",
+        server_default="Arcade player",
+    )
+    title: Mapped[str] = mapped_column(String(40), nullable=False)
+    prompt: Mapped[str] = mapped_column(String(500), nullable=False)
+    template: Mapped[str] = mapped_column(String(16), nullable=False)
+    spec: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="draft",
+        server_default="draft",
+    )
+    plays: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    likes: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    parent_game_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("games.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    parent_slug: Mapped[str | None] = mapped_column(String(64))
+    derivation: Mapped[str | None] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

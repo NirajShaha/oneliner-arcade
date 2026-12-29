@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.connection_store import ConnectionStore, SqlConnectionStore
 from app.crypto import ConnectionCipher
+from app.game_store import GameStore, SqlGameStore
 from app.providers.base import Provider
 from app.usage_store import SqlUsageStore, UsageStore
 
@@ -55,3 +56,9 @@ def get_usage_store(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> UsageStore:
     return SqlUsageStore(session)
+
+
+def get_game_store(
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> GameStore:
+    return SqlGameStore(session)
