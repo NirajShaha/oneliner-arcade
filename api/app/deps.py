@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.connection_store import ConnectionStore, SqlConnectionStore
 from app.crypto import ConnectionCipher
 from app.providers.base import Provider
+from app.usage_store import SqlUsageStore, UsageStore
 
 
 class ProviderFactory(Protocol):
@@ -48,3 +49,9 @@ def get_connection_cipher(request: Request) -> ConnectionCipher:
 def get_provider_factory(request: Request) -> ProviderFactory:
     factory: ProviderFactory = request.app.state.provider_factory
     return factory
+
+
+def get_usage_store(
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> UsageStore:
+    return SqlUsageStore(session)

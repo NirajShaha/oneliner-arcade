@@ -26,12 +26,15 @@ api/                 FastAPI app + tests + migrations + (later) evals
     providers/       base Provider protocol, MockProvider, common HTTP/error helpers,
                      openai_compatible.py, gemini.py, anthropic.py, registry.py
     crypto.py        AES-256-GCM ConnectionCipher, master key decoding, connection AAD
-    models.py        SQLAlchemy Connection model (public.connections)
+    models.py        SQLAlchemy models: Connection, UsageLimit, UsageEvent, UsageAlert
     connection_store.py  ConnectionStore protocol + SqlConnectionStore
     connections.py   /api/connections CRUD + /test, /api/providers catalog
-    deps.py          DB session, connection store, cipher and provider factory deps
-  migrations/        Alembic env + versions (public schema; 0001_baseline, 0002_connections)
-  tests/             pytest suite
+    usage_logic.py   pure usage rules: UTC periods, ratios, 80% alerts, 100% block
+    usage_store.py   UsageStore protocol + SqlUsageStore (advisory lock, reservation)
+    usage.py         /api/usage limits, summary, events, alerts + acknowledge
+    deps.py          DB session, connection/cipher/factory/usage store deps
+  migrations/        Alembic env + versions (public schema; 0001_baseline, 0002_connections, 0003_usage)
+  tests/             pytest suite (+ usage_helpers.py in-memory UsageStore)
 web/                 Next.js 16.5 + Tailwind v4 + shadcn app
   src/app/           pages + /api/auth/[...all] Better Auth route
   src/components/    auth form, site header/footer, shadcn ui/*
@@ -58,8 +61,8 @@ uv run uvicorn app.main:app --reload
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy app tests
-uv run pytest        # 166 unit tests + 2 skipped Postgres tests
-$env:RUN_DB_TESTS = "1"; uv run pytest   # 168 tests incl. real Postgres
+uv run pytest        # 200 unit tests + 4 skipped Postgres tests
+$env:RUN_DB_TESTS = "1"; uv run pytest   # 204 tests incl. real Postgres
 
 # Web
 cd ..\web
@@ -92,6 +95,11 @@ $env:FASTAPI_URL = "http://127.0.0.1:8000"; bun run auth:smoke   # also checks F
 - **Connections API rules (`app/connections.py`, `app/crypto.py`):** every route filters by `user_id` from the verified JWT and returns `404` for other users' ids. `api_key` is `SecretStr` on input and never returned; responses only carry `api_key_masked` (`••••` + last 4) and `key_last4`. Encryption AAD binds ciphertext to `user_id` + connection id + provider + encryption version (`connection_aad()`), so moved rows fail to decrypt. `provider` is immutable on PATCH; changing `api_key`/`model`/`account_id`/`base_url` resets test status; a label-only edit keeps the key and test status. Duplicate `(user_id, provider, label)` → `409` (also enforced by a DB unique constraint). Validation errors on `api_key` are sanitized in `main.py` (`"Invalid API key."`, input/ctx stripped) — keep this if you add fields. Provider config is validated at create/update through `validate_provider_config()` without network calls. `POST /{id}/test` decrypts in memory, calls the provider factory with `session_id=str(connection.id)` and `max_tokens=16`, saves safe `last_test_*` fields, returns `200` with `ok:false` + `error_code` on provider failure and `409` if the stored key cannot be decrypted.
 - **Connection tests:** unit tests inject an in-memory `ConnectionStore` via `app.dependency_overrides[get_connection_store]`, a fake user via `get_current_user`, and `provider_factory`/`connection_cipher` into `create_app(...)`; the Postgres test is skipped unless `RUN_DB_TESTS=1` and cleans up its own rows. Never assert on or store real keys.
 - **`ProviderRequest.max_tokens`:** optional per-call output cap; adapters clamp it with `effective_max_tokens()` (1–8192) and fall back to their default when `None`.
+- **Usage periods:** all usage limits use **UTC** day/month windows computed once by `usage_logic.period_window(now)`; limits without a row are unlimited with threshold 0.8. Metrics: `monthly_tokens` (input+output in month), `daily_generations` and `monthly_generations` (all usage events in period, including `pending`/`error`). `alerting` = `used / limit >= alert_threshold` (inclusive); `blocked` = `used >= limit`; summary status is `blocked` > `alert` > `ok`. `usage_limits`/`usage_events`/`usage_alerts` are created by Alembic `0003_usage`.
+- **Hard stop contract:** before any provider call, a generation route MUST call `UsageStore.reserve_generation(user_id=..., connection_id=..., provider=..., model=..., now=...)`; if it raises `UsageLimitExceededError`, do not decrypt the key or call the provider. On success the pending event is already counted (generation limits are exact). After the call/failure, always call `finish_generation(reservation_id=..., user_id=..., status="ok"|"error", input_tokens=..., output_tokens=..., latency_ms=..., estimated=..., now=...)` exactly once; use actual summed tokens across repair attempts. `UsageReservationError` means the reservation was missing or already finalized. Token limits block the *next* call after recorded tokens reach 100%, so the crossing call may overshoot; document/report ratios as-is (can exceed 1.0).
+- **Usage concurrency:** `SqlUsageStore` mutations (`reserve_generation`, `finish_generation`, `save_limits`) take `pg_advisory_xact_lock(hashtextextended(user_id, 0))` inside the transaction; `reserve_generation` inserts the `pending` row + alert rows and commits in the same transaction. Never replace this with an unlocked read-then-write check. The in-memory fake in `tests/usage_helpers.py` is for API tests only; concurrency is proven by the Postgres test in `tests/test_usage_postgres.py`.
+- **Alerts:** one row per `(user_id, metric, period)` via insert-on-conflict-do-nothing; row stores the threshold at first trigger. `save_limits` re-evaluates alerts (so lowering the threshold can create an alert immediately). Summary `alerts` only includes current-period rows for metrics still alerting; `/api/usage/alerts` keeps history. Acknowledgement is idempotent and scoped to the owner. If you add a metric, update `METRICS`/messages/period mapping in `usage_logic.py`, the Pydantic response models, and the DB check if needed.
+- **Usage tests:** override `get_current_user` and `get_usage_store` (fake) for route tests; use `reserve(...)`/`finish(...)` helpers in `tests/usage_helpers.py` to seed events; Postgres tests use per-run UUID user ids and clean up `usage_alerts`/`usage_events`/`usage_limits` in `finally`. Never include provider keys or secret material in usage records.
 - **Usage limits enforced before provider calls**, never only in the browser.
 - **Provider adapter pattern:** one `Provider` protocol, `build_provider()` registry with presets for openai/gemini/anthropic/openrouter/opencode/command_code/cloudflare/nvidia/custom; OpenAI-compatible family sends JSON mode where preset enables it; Cloudflare needs Account ID (URL-quoted), custom needs validated http(s) base URL, Command Code routes `claude` models to `/messages` and always sends `CommandCode-Session-Id` (same ID per provider instance). Tests must use `httpx.MockTransport` (never live network).
 - **Provider errors:** raise `ProviderError` with fixed safe messages + `code`/`retryable`; never echo upstream response bodies, keys, headers or secret-bearing causes. Keys go only in auth headers, never URLs/bodies/reprs.
