@@ -27,4 +27,4 @@
 | 2 | 2026-12-29 | Docker Compose Postgres 17, SQLAlchemy 2 async, Alembic baseline, `/readyz`, structlog JSON + request IDs, CI Postgres service | `b92edcb` |
 | 3 | 2026-12-29 | Next.js 16.5 + Tailwind v4 + shadcn scaffold/landing/auth pages; Better Auth email/password + Google + GitHub; Drizzle auth schema; JWT plugin + JWKS; web CI + auth smoke | `508ee38` |
 | 4 | 2026-12-29 | FastAPI Better Auth JWT/JWKS verifier (`app/auth.py`), `/api/me` (+ `/me` alias), 15 auth tests, Next `proxy.ts` `/account` protection, account FastAPI check + auth smoke extended (`FASTAPI_URL`) | `30b6184` |
-| 5 | 2026-12-29 | `GameSpec` discriminated union for 4 templates (`game_spec.py`), prompt builder (`prompt_builder.py`), playability simulator (`game_simulator.py`), deterministic mock provider (`providers/mock.py`), 59 new tests → 83 unit + 1 Postgres | pending |
+| 5 | 2026-12-29 | `GameSpec` discriminated union for 4 templates (`game_spec.py`), prompt builder (`prompt_builder.py`), playability simulator (`game_simulator.py`), deterministic mock provider (`providers/mock.py`), 59 new tests → 83 unit + 1 Postgres | `01e178e` |
