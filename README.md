@@ -4,7 +4,7 @@
 
 Project 3 portfolio build — Python/FastAPI backend + Next.js 16.5 / Tailwind v4 / shadcn frontend + AI connections with per-user encrypted keys, usage limits and an eval harness.
 
-> **Status:** Session 6 — API scaffold, PostgreSQL + Alembic, Next.js 16.5 + Tailwind v4 + shadcn, Better Auth (email/password + Google + GitHub), FastAPI JWKS JWT verification (`/api/me`), Next proxy protection, strict GameSpec schemas for 4 templates, playability simulator, prompt builder, deterministic mock provider, real provider adapters (OpenAI-compatible, Gemini, Anthropic, Command Code) and schema-validation repair retry are in place. Game UI and per-user connections API come next (see [`PROGRESS.md`](PROGRESS.md)).
+> **Status:** Session 7 — API scaffold, PostgreSQL + Alembic, Next.js 16.5 + Tailwind v4 + shadcn, Better Auth (email/password + Google + GitHub), FastAPI JWKS JWT verification (`/api/me`), Next proxy protection, strict GameSpec schemas for 4 templates, playability simulator, prompt builder, deterministic mock provider, real provider adapters (OpenAI-compatible, Gemini, Anthropic, Command Code), schema-validation repair retry, encrypted per-user AI connections API (AES-256-GCM), masked keys, test connection and provider/model presets are in place. Usage limits, game generation APIs and the game UI come next (see [`PROGRESS.md`](PROGRESS.md)).
 
 ## Stack
 
@@ -12,7 +12,7 @@ Project 3 portfolio build — Python/FastAPI backend + Next.js 16.5 / Tailwind v
 - **Database:** PostgreSQL 17 (Docker Compose locally), SQLAlchemy 2 async + asyncpg, Alembic migrations
 - **Frontend:** Next.js 16.5 App Router, React 19, Tailwind CSS v4, shadcn/ui, Lucide icons, Sonner
 - **App auth:** Better Auth 1.7 — email/password, Google, GitHub; Drizzle auth schema in the Postgres `auth` schema; JWT plugin (EdDSA keys + JWKS) for FastAPI
-- **AI providers (BYOK, planned next sessions):** OpenAI, Gemini, Anthropic Claude, OpenRouter, OpenCode, Command Code, Cloudflare Workers AI, NVIDIA NIM, custom OpenAI-compatible
+- **AI providers (BYOK):** OpenAI, Gemini, Anthropic Claude, OpenRouter, OpenCode, Command Code, Cloudflare Workers AI, NVIDIA NIM, custom OpenAI-compatible; keys encrypted per user with AES-256-GCM
 - **Ops:** Docker Compose, GitHub Actions CI (gitleaks + API tests + web checks + auth smoke), stateless API + Postgres
 
 ## Planned architecture
@@ -155,7 +155,31 @@ All models use `extra="forbid"`, enum-only sprites/accessories/expressions, 6-di
 
 Provider-level errors (`ProviderError`) propagate without a hidden retry. `generate_game(MockProvider(), ...)` works end-to-end with no keys.
 
-**Tests:** **126 unit tests + 1 Postgres integration test (127 total)**. Session 6 adds 42 tests: per-provider HTTP contract tests with `httpx.MockTransport` (URLs, headers, bodies, responses, auth redaction, Command Code routing/session reuse, Cloudflare account ID, custom URL validation), error-mapping/retryability/timeouts/invalid responses, generation repair flows (invalid JSON, schema errors, simulator errors, fenced JSON, double failure, provider error propagation, token accumulation, mock e2e). No real provider network calls are made in tests.
+**Tests:** Session 6 added 42 tests: per-provider HTTP contract tests with `httpx.MockTransport` (URLs, headers, bodies, responses, auth redaction, Command Code routing/session reuse, Cloudflare account ID, custom URL validation), error-mapping/retryability/timeouts/invalid responses, generation repair flows (invalid JSON, schema errors, simulator errors, fenced JSON, double failure, provider error propagation, token accumulation, mock e2e). No real provider network calls are made in tests.
+
+### Encrypted AI connections API (Session 7)
+
+Every route requires the Better Auth Bearer JWT and only ever touches the caller's own rows (`user_id` from the verified token).
+
+| Method | Path | Behaviour |
+|---|---|---|
+| `GET` | `/api/connections` | List my connections (newest first) — metadata + `api_key_masked` only |
+| `POST` | `/api/connections` | Create (`provider`, `label`, `model`, `api_key`, optional `account_id`/`base_url`) → `201`; provider config is validated before saving |
+| `GET` | `/api/connections/{id}` | Read one of my connections |
+| `PATCH` | `/api/connections/{id}` | Rename, change model, replace the key, or change optional config; `provider` is immutable; changing key/model/account/base URL resets test status |
+| `DELETE` | `/api/connections/{id}` | Delete → `204` |
+| `POST` | `/api/connections/{id}/test` | Decrypt key in memory, make a tiny provider call (max 16 output tokens), store and return the safe result |
+| `GET` | `/api/providers` | 9 provider presets with `family`, `requires_account_id`, `requires_base_url`, `json_mode` and suggested `models` |
+
+**Encryption at rest:** `api/app/crypto.py` uses AES-256-GCM with a fresh 96-bit random nonce per encryption. The 32-byte master key comes from `CONNECTIONS_ENCRYPTION_KEY` (base64 or 64-char hex; the non-secret local-dev fallback lives in `api/app/config.py`, and `.env.example` shows how to generate a real key). AAD binds ciphertext to `user_id` + connection id + provider + encryption version, so copying a row to another user/record fails to decrypt. Rows store `encrypted_key`, `key_nonce`, `key_last4` (last 4 chars for display only) and `encryption_version`; plaintext keys are never stored, logged or returned.
+
+**Write-only keys + redaction:** responses expose `api_key_masked` (`••••wxyz`) and `key_last4`, never `api_key` or ciphertext. `api_key` is a Pydantic `SecretStr` (OpenAPI shows password/writeOnly). Validation errors on `api_key` become `"Invalid API key."` with their input/context stripped, so even a rejected key is never echoed in a `422` body. Duplicate `(user, provider, label)` → `409`; another user's connection id → `404`. Validation enforces label 1–64 chars, model/model id rules, key 8–512 chars without spaces/control characters, Cloudflare Account ID, and an http(s) base URL for custom providers.
+
+**Test connection:** decrypts the key only in memory, builds the adapter through the registry with `session_id=<connection id>` (Command Code gets one stable session id), calls it with a tiny prompt (`max_tokens=16`; `ProviderRequest.max_tokens` is clamped to 1–8192), and saves `last_tested_at`, `last_test_status` (`ok`/`failed`) and the safe error message. Provider failures return `200` with `ok: false` and `error_code`; an unreadable stored key (e.g. after changing the master key) returns `409` asking to save the key again.
+
+**Schema:** Alembic migration `0002_connections` creates `public.connections` (`id` UUID PK, `user_id`, `provider`, `label`, `model`, `account_id`, `base_url`, `encrypted_key`, `key_nonce`, `key_last4`, `encryption_version`, `last_tested_*`, timestamps; unique `(user_id, provider, label)`).
+
+**Tests:** **166 unit tests + 2 Postgres integration tests (168 total)**. Session 7 adds 41 tests: crypto round-trip/AAD/tamper/key format tests (10), connections API tests with an in-memory store + recording provider factory (29) covering auth, create/list/get/update/delete, ownership isolation, label conflicts, provider config validation, API-key redaction in `422` responses, key rotation, test success/failure/decrypt failure and the provider catalog; a real-Postgres CRUD + ciphertext-at-rest test; and a per-request `max_tokens` clamp test.
 
 ## Checks
 
@@ -174,7 +198,7 @@ bun run typecheck
 bun run build
 ```
 
-`pytest` runs 126 unit tests + 1 Postgres integration test (skipped unless `RUN_DB_TESTS=1`). To run the integration test locally:
+`pytest` runs 166 unit tests + 2 Postgres integration tests (skipped unless `RUN_DB_TESTS=1`). To run the integration tests locally:
 
 ```powershell
 docker compose up -d postgres
@@ -201,7 +225,7 @@ bun run auth:smoke
 That additionally calls `GET /api/me` with the minted JWT (expects `200` + same user) and without a token (expects `401`).
 
 CI runs two jobs against Postgres 17 services:
-- **API:** ruff, mypy, `alembic upgrade head`, pytest with `RUN_DB_TESTS=1` (126 unit tests incl. auth edge cases, GameSpec validation, simulator, prompt builder, mock provider, real provider contract tests, repair retry + 1 Postgres test = 127).
+- **API:** ruff, mypy, `alembic upgrade head`, pytest with `RUN_DB_TESTS=1` (166 unit tests incl. auth edge cases, GameSpec validation, simulator, prompt builder, mock provider, provider contract tests, repair retry, encryption and connections API + 2 Postgres tests = 168).
 - **Web:** `bun install --frozen-lockfile`, lint, typecheck, Drizzle migrate, build, standalone server + `bun run auth:smoke` (incl. Next proxy and JWKS checks).
 - **Secret scan:** gitleaks on full history.
 
@@ -219,6 +243,7 @@ CI runs two jobs against Postgres 17 services:
 | `BETTER_AUTH_URL` | `http://localhost:3000` | Expected JWT issuer/audience and base URL for `/api/auth/jwks` |
 | `BETTER_AUTH_JWKS_CACHE_SECONDS` | `300` | How long verified JWKS keys stay cached in memory |
 | `BETTER_AUTH_JWKS_TIMEOUT_SECONDS` | `5` | Timeout for fetching Better Auth JWKS |
+| `CONNECTIONS_ENCRYPTION_KEY` | local-dev key (change outside local dev) | AES-256-GCM master key for per-user provider keys: base64 or 64-char hex decoding to exactly 32 bytes. Generate with `python -c "import base64, secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())"`. Changing it makes existing saved keys unreadable (users re-save them). Never commit the real key. |
 
 ### Web (`web/.env.local`)
 

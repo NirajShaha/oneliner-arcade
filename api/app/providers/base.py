@@ -3,11 +3,21 @@ from typing import Protocol
 
 from app.prompt_builder import GamePrompt
 
+MAX_TOKENS_LIMIT = 8192
+
 
 @dataclass(frozen=True)
 class ProviderRequest:
     prompt: GamePrompt
     model: str | None = None
+    max_tokens: int | None = None
+
+
+def effective_max_tokens(default: int, requested: int | None) -> int:
+    """Clamp a per-request output cap so callers cannot ask for unbounded output."""
+    if requested is None:
+        return default
+    return max(1, min(requested, MAX_TOKENS_LIMIT))
 
 
 @dataclass(frozen=True)

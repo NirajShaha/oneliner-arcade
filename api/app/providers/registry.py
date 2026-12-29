@@ -24,6 +24,9 @@ class ProviderPreset:
     json_mode: bool = True
     auth_mode: Literal["bearer", "x-api-key"] = "bearer"
     extra_headers: dict[str, str] = field(default_factory=dict)
+    # Suggested model ids shown in the UI. Users can still type any model their
+    # provider supports; these are hints, not an allow-list.
+    models: tuple[str, ...] = ()
 
 
 PRESETS: dict[str, ProviderPreset] = {
@@ -33,6 +36,7 @@ PRESETS: dict[str, ProviderPreset] = {
         family="openai_compat",
         base_url="https://api.openai.com/v1",
         json_mode=True,
+        models=("gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano"),
     ),
     "gemini": ProviderPreset(
         id="gemini",
@@ -40,6 +44,7 @@ PRESETS: dict[str, ProviderPreset] = {
         family="gemini",
         base_url="https://generativelanguage.googleapis.com/v1beta",
         json_mode=False,
+        models=("gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"),
     ),
     "anthropic": ProviderPreset(
         id="anthropic",
@@ -48,6 +53,7 @@ PRESETS: dict[str, ProviderPreset] = {
         base_url="https://api.anthropic.com/v1",
         json_mode=False,
         auth_mode="x-api-key",
+        models=("claude-sonnet-4-6", "claude-haiku-4-5", "claude-opus-4-6"),
     ),
     "openrouter": ProviderPreset(
         id="openrouter",
@@ -55,6 +61,7 @@ PRESETS: dict[str, ProviderPreset] = {
         family="openai_compat",
         base_url="https://openrouter.ai/api/v1",
         json_mode=True,
+        models=("openai/gpt-oss-120b:free", "qwen/qwen3.8-27b:free"),
     ),
     "opencode": ProviderPreset(
         id="opencode",
@@ -69,6 +76,7 @@ PRESETS: dict[str, ProviderPreset] = {
         family="command_code",
         base_url="https://api.commandcode.ai/provider/v1",
         json_mode=False,
+        models=("deepseek/deepseek-v4-flash", "claude-sonnet-4-6"),
     ),
     "cloudflare": ProviderPreset(
         id="cloudflare",
@@ -76,6 +84,7 @@ PRESETS: dict[str, ProviderPreset] = {
         family="openai_compat",
         requires_account_id=True,
         json_mode=False,
+        models=("@cf/meta/llama-3.3-70b-instruct-fp8-fast",),
     ),
     "nvidia": ProviderPreset(
         id="nvidia",
@@ -83,6 +92,7 @@ PRESETS: dict[str, ProviderPreset] = {
         family="openai_compat",
         base_url="https://integrate.api.nvidia.com/v1",
         json_mode=True,
+        models=("meta/llama-3.3-70b-instruct",),
     ),
     "custom": ProviderPreset(
         id="custom",
@@ -122,6 +132,24 @@ def _resolve_base_url(
     return preset.base_url
 
 
+def validate_provider_config(
+    provider_id: str,
+    *,
+    model: str | None = None,
+    account_id: str | None = None,
+    base_url: str | None = None,
+) -> ProviderPreset:
+    """Validate provider id plus provider-specific config without making network calls."""
+    provider_key = provider_id.strip().lower()
+    preset = PRESETS.get(provider_key)
+    if preset is None:
+        raise ProviderError("Unknown AI provider.", code="config_error")
+    if model is not None and not model.strip():
+        raise ProviderError("A model is required for this provider.", code="config_error")
+    _resolve_base_url(preset, base_url=base_url, account_id=account_id)
+    return preset
+
+
 def _command_code_session_id(session_id: str | None) -> str:
     if (
         session_id
@@ -146,14 +174,16 @@ def build_provider(
     json_mode: bool | None = None,
 ) -> Provider:
     """Build the right adapter for a provider id without storing or logging credentials."""
-    provider_key = provider_id.strip().lower()
-    preset = PRESETS.get(provider_key)
-    if preset is None:
-        raise ProviderError("Unknown AI provider.", code="config_error")
+    selected_model = model.strip() if isinstance(model, str) and model.strip() else None
+    preset = validate_provider_config(
+        provider_id,
+        model=model,
+        account_id=account_id,
+        base_url=base_url,
+    )
     if not api_key or not api_key.strip():
         raise ProviderError(f"Missing API key for {preset.label}.", code="config_error")
     key = api_key.strip()
-    selected_model = model.strip() if isinstance(model, str) and model.strip() else None
     use_json_mode = preset.json_mode if json_mode is None else json_mode
 
     if preset.family == "openai_compat":

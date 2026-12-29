@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     better_auth_url: str = "http://localhost:3000"
     better_auth_jwks_cache_seconds: float = 300.0
     better_auth_jwks_timeout_seconds: float = 5.0
+    # Local-dev default only: base64 of 32 bytes. Set a real random key in production.
+    connections_encryption_key: str = "b25lbGluZXItYXJjYWRlLWxvY2FsLWRldi1rZXkhISE="
 
 
 @lru_cache
