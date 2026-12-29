@@ -25,4 +25,4 @@
 |---|---|---|---|
 | 1 | 2026-12-29 | Repo + FastAPI scaffold, `/healthz`, lint/type/test, CI, ADR-001 | `05bec1e` |
 | 2 | 2026-12-29 | Docker Compose Postgres 17, SQLAlchemy 2 async, Alembic baseline, `/readyz`, structlog JSON + request IDs, CI Postgres service | `b92edcb` |
-| 3 | 2026-12-29 | Next.js 16.5 + Tailwind v4 + shadcn scaffold/landing/auth pages; Better Auth email/password + Google + GitHub; Drizzle auth schema; JWT plugin + JWKS; web CI + auth smoke | pending |
+| 3 | 2026-12-29 | Next.js 16.5 + Tailwind v4 + shadcn scaffold/landing/auth pages; Better Auth email/password + Google + GitHub; Drizzle auth schema; JWT plugin + JWKS; web CI + auth smoke | `508ee38` |
