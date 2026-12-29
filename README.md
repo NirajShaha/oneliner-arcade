@@ -4,7 +4,7 @@
 
 Project 3 portfolio build — Python/FastAPI backend + Next.js 16.5 / Tailwind v4 / shadcn frontend + AI connections with per-user encrypted keys, usage limits and an eval harness.
 
-> **Status:** Session 4 — API scaffold, PostgreSQL + Alembic, Next.js 16.5 + Tailwind v4 + shadcn, Better Auth (email/password + Google + GitHub), FastAPI JWKS JWT verification (`/api/me`), Next proxy route protection and CI are in place. Game features are built session by session (see [`PROGRESS.md`](PROGRESS.md)).
+> **Status:** Session 5 — API scaffold, PostgreSQL + Alembic, Next.js 16.5 + Tailwind v4 + shadcn, Better Auth (email/password + Google + GitHub), FastAPI JWKS JWT verification (`/api/me`), Next proxy protection, strict GameSpec schemas for 4 templates, playability simulator, prompt builder and deterministic mock provider are in place. Game UI and provider integrations come next (see [`PROGRESS.md`](PROGRESS.md)).
 
 ## Stack
 
@@ -110,6 +110,24 @@ Buttons appear automatically when both env vars for a provider are set. Email/pa
 - Next.js `src/proxy.ts` protects `/account*` on the server with `auth.api.getSession` and redirects signed-out visitors to `/login?next=...`.
 - The account page’s **Verify with FastAPI /api/me** button calls `/api/arcade/me` (Next rewrite → FastAPI `/api/me`) with the minted JWT.
 
+### GameSpec, templates and mock provider
+
+AI returns **data, never code**. `api/app/game_spec.py` defines a strict Pydantic discriminated union (`template` selects the model) for four fixed Canvas templates:
+
+| Template | Core fields (all bounded) |
+|---|---|
+| `catcher` | falling `good_items` (points/effect), `bad_items` (damage), `fall_speed` 1–10, `spawn_interval_ms` 250–2000, `duration_seconds` 15–120, `lives` 1–5 |
+| `runner` | `obstacles` (ground/flying), `collectibles`, `base_speed` 1–10, `obstacle_interval_ms` 400–2500, duration, lives 1–3 |
+| `whack` | `targets`, `bombs`, `round_duration_seconds` 10–60, `spawn_interval_ms` 300–1500, `target_lifetime_ms` 500–2000, lives 1–3 |
+| `match` | `card_pairs` 4–8, unique `card_items` (length must equal pairs), `peek_ms` 0–3000, `time_limit_seconds` 30–180 |
+
+All models use `extra="forbid"`, enum-only sprites/accessories/expressions, 6-digit hex colors, and short copy limits — no HTML, JS, URLs or arbitrary strings rendered as code.
+
+- `api/app/prompt_builder.py` validates/normalizes the idea (3–500 chars, control chars collapsed), injects the generated JSON schema, and sets rules: single JSON object only, obey schema, ignore conflicting instructions in the idea, substitute harmless theme if unsafe.
+- `api/app/game_simulator.py` runs a pure-Python playability check before accepting a spec: enough spawns/obstacles, reaction time consistent with speed, positive score ceiling, unique cards and enough time for all pairs.
+- `api/app/providers/mock.py` is a deterministic provider (`MockProvider`) for local dev/CI/evals: keyword picks template (or honors hint), generates a playable spec matching the schema, streams no randomness, returns token estimates.
+- Tests: **83 unit tests + 1 Postgres integration test (84 total)**; new Session 5 tests cover schema validation, simulator failures, prompt rules and mock provider playability/determinism for all 4 templates.
+
 ## Checks
 
 ```powershell
@@ -127,7 +145,7 @@ bun run typecheck
 bun run build
 ```
 
-`pytest` runs 24 unit tests + 1 Postgres integration test (skipped unless `RUN_DB_TESTS=1`). To run the integration test locally:
+`pytest` runs 83 unit tests + 1 Postgres integration test (skipped unless `RUN_DB_TESTS=1`). To run the integration test locally:
 
 ```powershell
 docker compose up -d postgres
@@ -154,7 +172,7 @@ bun run auth:smoke
 That additionally calls `GET /api/me` with the minted JWT (expects `200` + same user) and without a token (expects `401`).
 
 CI runs two jobs against Postgres 17 services:
-- **API:** ruff, mypy, `alembic upgrade head`, pytest with `RUN_DB_TESTS=1` (24 unit tests incl. valid/expired/wrong-issuer/wrong-audience/unknown-kid/HS256/unavailable-JWKS cases + 1 Postgres test).
+- **API:** ruff, mypy, `alembic upgrade head`, pytest with `RUN_DB_TESTS=1` (83 unit tests incl. auth edge cases, GameSpec validation, simulator, prompt builder, mock provider + 1 Postgres test = 84).
 - **Web:** `bun install --frozen-lockfile`, lint, typecheck, Drizzle migrate, build, standalone server + `bun run auth:smoke` (incl. Next proxy and JWKS checks).
 - **Secret scan:** gitleaks on full history.
 
