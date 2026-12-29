@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 
 import { AuthForm } from "@/components/auth-form";
+import { safeNextPath } from "@/lib/safe-next";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +11,13 @@ export const metadata: Metadata = {
   title: "Sign in",
 };
 
-export default function LoginPage() {
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ next?: string | string[] }>;
+}) {
+  const params = await searchParams;
+  const nextPath = safeNextPath(params.next);
   const providers = {
     github: Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET),
     google: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
@@ -25,7 +32,7 @@ export default function LoginPage() {
         >
           <ArrowLeft className="size-3.5" /> Back to arcade
         </Link>
-        <AuthForm mode="login" providers={providers} />
+        <AuthForm mode="login" providers={providers} nextPath={nextPath} />
       </div>
     </div>
   );

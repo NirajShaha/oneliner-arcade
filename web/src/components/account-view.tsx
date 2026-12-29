@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Check, Copy, KeyRound, Loader2, LogOut, ShieldCheck } from "lucide-react";
+import { Check, Copy, Gamepad2, KeyRound, Loader2, LogOut, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -110,13 +110,20 @@ export function AccountView({ user }: { user: AccountUser }) {
             Hey, {user.name.split(" ")[0]}.
           </h1>
           <p className="mt-2 max-w-xl text-sm text-muted-foreground">
-            Your session cookie is managed by Better Auth. Game creation, AI connections and usage
-            limits arrive in the next sessions.
+            Your session cookie is managed by Better Auth. Generate games with your own AI
+            key, manage AI connections and check usage progress in the play studio.
           </p>
         </div>
-        <Button variant="outline" onClick={() => void signOut()}>
-          <LogOut className="size-4" /> Sign out
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild>
+            <Link href="/play">
+              <Gamepad2 className="size-4" /> Open play studio
+            </Link>
+          </Button>
+          <Button variant="outline" onClick={() => void signOut()}>
+            <LogOut className="size-4" /> Sign out
+          </Button>
+        </div>
       </div>
 
       <div className="mt-8 grid gap-5 lg:grid-cols-2">

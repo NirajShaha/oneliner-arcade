@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { LogOut, UserRound } from "lucide-react";
+import { Gamepad2, LogOut, UserRound } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -52,15 +52,25 @@ export function SiteHeader() {
             <div className="h-9 w-24 animate-pulse rounded-lg bg-muted" aria-hidden />
           ) : session ? (
             <>
+              <Button asChild size="lg" className="px-3 sm:px-4">
+                <Link href="/play">
+                  <Gamepad2 className="size-4" />
+                  Play
+                </Link>
+              </Button>
               <Button asChild variant="ghost" size="lg" className="hidden sm:inline-flex">
                 <Link href="/account">
                   <UserRound className="size-4" />
                   <span className="max-w-28 truncate">{session.user.name}</span>
                 </Link>
               </Button>
-              <Button variant="outline" size="lg" onClick={() => void signOut()}>
+              <Button
+                variant="outline"
+                size="icon-lg"
+                aria-label="Sign out"
+                onClick={() => void signOut()}
+              >
                 <LogOut className="size-4" />
-                <span className="hidden sm:inline">Sign out</span>
               </Button>
             </>
           ) : (
