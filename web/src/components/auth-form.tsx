@@ -20,6 +20,7 @@ interface ProviderAvailability {
 interface AuthFormProps {
   mode: "login" | "register";
   providers: ProviderAvailability;
+  nextPath?: string;
 }
 
 function friendlyError(message: string): string {
@@ -39,9 +40,10 @@ function friendlyError(message: string): string {
   return message;
 }
 
-export function AuthForm({ mode, providers }: AuthFormProps) {
+export function AuthForm({ mode, providers, nextPath = "/account" }: AuthFormProps) {
   const router = useRouter();
   const isRegister = mode === "register";
+  const target = nextPath || "/account";
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -77,12 +79,12 @@ export function AuthForm({ mode, providers }: AuthFormProps) {
             name: trimmedName,
             email: trimmedEmail,
             password,
-            callbackURL: "/account",
+            callbackURL: target,
           })
         : await authClient.signIn.email({
             email: trimmedEmail,
             password,
-            callbackURL: "/account",
+            callbackURL: target,
           });
 
       if (result.error) {
@@ -90,7 +92,7 @@ export function AuthForm({ mode, providers }: AuthFormProps) {
         return;
       }
       toast.success(isRegister ? "Account created — welcome!" : "Welcome back!");
-      router.push("/account");
+      router.push(target);
       router.refresh();
     } catch (err) {
       setError(friendlyError(err instanceof Error ? err.message : "Authentication failed."));
@@ -105,7 +107,7 @@ export function AuthForm({ mode, providers }: AuthFormProps) {
     try {
       const result = await authClient.signIn.social({
         provider,
-        callbackURL: "/account",
+        callbackURL: target,
       });
       if (result?.error) {
         setError(friendlyError(result.error.message ?? `${provider} sign-in failed.`));
