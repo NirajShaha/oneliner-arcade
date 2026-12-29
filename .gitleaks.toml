@@ -1,0 +1,8 @@
+# Gitleaks configuration for OneLine Arcade.
+# Uses the default secret rules. Local-development placeholders must still
+# never contain real keys or tokens.
+
+title = "oneliner-arcade"
+
+[extend]
+useDefault = true
