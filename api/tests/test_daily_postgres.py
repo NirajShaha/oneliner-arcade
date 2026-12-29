@@ -332,6 +332,36 @@ def test_daily_gallery_votes_leaderboard_likes_against_real_postgres() -> None:
             assert [item["rank"] for item in leaderboard_page["items"]] == [3]
             assert [item["game"]["slug"] for item in leaderboard_page["items"]] == [g2["slug"]]
 
+            slug_off = client.post(
+                f"/api/daily/{today}/games/by-slug/{g1['slug']}/vote",
+                headers=h(other),
+            )
+            assert slug_off.status_code == 200
+            assert slug_off.json() == {
+                "theme_date": today.isoformat(),
+                "slug": g1["slug"],
+                "voted": False,
+                "votes": 0,
+            }
+            slug_on = client.post(
+                f"/api/daily/{today}/games/by-slug/{g1['slug']}/vote",
+                headers=h(other),
+            )
+            assert slug_on.status_code == 200
+            assert slug_on.json() == {
+                "theme_date": today.isoformat(),
+                "slug": g1["slug"],
+                "voted": True,
+                "votes": 1,
+            }
+            assert (
+                client.post(
+                    f"/api/daily/{today}/games/by-slug/{g3['slug']}/vote",
+                    headers=h(other),
+                ).status_code
+                == 400
+            )
+
             assert (
                 client.post(f"/api/games/{g1['id']}/unpublish", headers=h(owner)).status_code == 200
             )

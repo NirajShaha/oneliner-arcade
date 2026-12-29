@@ -218,6 +218,73 @@ export interface MyGamesQuery {
   status?: GameRecordStatus;
 }
 
+export type GallerySort = "newest" | "top" | "plays";
+
+export interface GalleryQuery {
+  template?: GameTemplate | null;
+  q?: string | null;
+  sort?: GallerySort;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface GalleryResponse {
+  items: PublicGameRecord[];
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+  template: GameTemplate | null;
+  sort: GallerySort;
+  q: string | null;
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  game: PublicGameRecord;
+}
+
+export interface LeaderboardResponse {
+  items: LeaderboardEntry[];
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+}
+
+export interface DailyEntry {
+  rank: number;
+  votes: number;
+  submitted_at: string;
+  game: PublicGameRecord;
+}
+
+export interface DailyThemeResponse {
+  date: string;
+  theme: string;
+  description: string;
+  active: boolean;
+  voting_open: boolean;
+  entries: DailyEntry[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface DailySubmissionResponse {
+  theme_date: string;
+  theme: string;
+  game_id: string;
+  created_at: string;
+}
+
+export interface SlugVoteToggleResponse {
+  theme_date: string;
+  slug: string;
+  voted: boolean;
+  votes: number;
+}
+
 interface RequestOptions {
   token?: string;
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -608,6 +675,62 @@ export function acknowledgeUsageAlert(
 ): Promise<UsageAlert> {
   return arcadeRequest<UsageAlert>(
     `/usage/alerts/${encodeURIComponent(alertId)}/acknowledge`,
+    { token, method: "POST", signal },
+  );
+}
+
+export function getDaily(
+  date?: string,
+  query: { limit?: number; offset?: number } = {},
+  signal?: AbortSignal,
+): Promise<DailyThemeResponse> {
+  const path = date ? `/daily/${encodeURIComponent(date)}` : "/daily";
+  const suffix = buildQuery({ limit: query.limit, offset: query.offset });
+  return arcadeRequest<DailyThemeResponse>(`${path}${suffix}`, { signal });
+}
+
+export function getGallery(
+  query: GalleryQuery = {},
+  signal?: AbortSignal,
+): Promise<GalleryResponse> {
+  const suffix = buildQuery({
+    page: query.page,
+    page_size: query.pageSize,
+    template: query.template,
+    sort: query.sort,
+    q: query.q,
+  });
+  return arcadeRequest<GalleryResponse>(`/gallery${suffix}`, { signal });
+}
+
+export function getLeaderboard(
+  query: { page?: number; pageSize?: number } = {},
+  signal?: AbortSignal,
+): Promise<LeaderboardResponse> {
+  const suffix = buildQuery({ page: query.page, page_size: query.pageSize });
+  return arcadeRequest<LeaderboardResponse>(`/leaderboard${suffix}`, { signal });
+}
+
+export function submitDailyGame(
+  token: string,
+  date: string,
+  gameId: string,
+  signal?: AbortSignal,
+): Promise<DailySubmissionResponse> {
+  return arcadeRequest<DailySubmissionResponse>(
+    `/daily/${encodeURIComponent(date)}/submit`,
+    { token, method: "POST", body: { game_id: gameId }, signal },
+  );
+}
+
+export function toggleDailyVoteBySlug(
+  token: string,
+  date: string,
+  slug: string,
+  signal?: AbortSignal,
+): Promise<SlugVoteToggleResponse> {
+  return arcadeRequest<SlugVoteToggleResponse>(
+    `/daily/${encodeURIComponent(date)}/games/by-slug/${encodeURIComponent(slug)}/vote`,
     { token, method: "POST", signal },
   );
 }

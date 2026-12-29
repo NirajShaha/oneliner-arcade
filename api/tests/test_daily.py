@@ -167,6 +167,19 @@ def vote(
     )
 
 
+def vote_by_slug(
+    env: DailyEnv,
+    slug: str,
+    user_id: str,
+    theme_date: date | None = None,
+) -> Any:
+    day = theme_date or utc_today()
+    return env.client.post(
+        f"/api/daily/{day}/games/by-slug/{slug}/vote",
+        headers=h(user_id),
+    )
+
+
 def like(env: DailyEnv, slug: str, user_id: str = "user-1") -> Any:
     return env.client.post(f"/api/share/games/{slug}/like", headers=h(user_id))
 
@@ -242,6 +255,7 @@ def test_public_reads_need_no_auth_but_actions_do() -> None:
         requests: list[tuple[str, dict[str, Any] | None]] = [
             (f"/api/daily/{today}/submit", {"game_id": str(uuid4())}),
             (f"/api/daily/{today}/games/{uuid4()}/vote", None),
+            (f"/api/daily/{today}/games/by-slug/any-slug/vote", None),
             ("/api/share/games/any-slug/like", None),
         ]
         for path, body in requests:
@@ -488,6 +502,76 @@ def test_vote_toggle_rules_and_multiple_voters(env: DailyEnv) -> None:
         ).status_code
         == 422
     )
+
+
+def test_vote_by_slug_toggles_and_enforces_the_same_rules(env: DailyEnv) -> None:
+    today = utc_today()
+    game1 = seed_card(env, user_id="user-1", slug="slug-vote-one-aaaaaaaa", title="Slug Vote One")
+    game2 = seed_card(env, user_id="user-2", slug="slug-vote-two-bbbbbbbb", title="Slug Vote Two")
+    draft = seed_card(
+        env,
+        user_id="user-1",
+        slug="slug-vote-draft-cccccccc",
+        title="Slug Vote Draft",
+        status="draft",
+    )
+    assert submit(env, game1.id, "user-1").status_code == 201
+    assert submit(env, game2.id, "user-2").status_code == 201
+
+    own = vote_by_slug(env, game1.slug, "user-1")
+    assert own.status_code == 400
+    assert own.json()["detail"] == "You cannot vote for your own game."
+    for slug in ("missing-slug", draft.slug):
+        missing = vote_by_slug(env, slug, "user-3")
+        assert missing.status_code == 404
+        assert missing.json()["detail"] == "Submitted game not found for this daily theme."
+
+    first = vote_by_slug(env, game1.slug, "user-3")
+    assert first.status_code == 200
+    assert first.json() == {
+        "theme_date": today.isoformat(),
+        "slug": game1.slug,
+        "voted": True,
+        "votes": 1,
+    }
+    assert "game_id" not in first.json()
+    off = vote_by_slug(env, game1.slug, "user-3")
+    assert off.status_code == 200
+    assert off.json() == {
+        "theme_date": today.isoformat(),
+        "slug": game1.slug,
+        "voted": False,
+        "votes": 0,
+    }
+    third = vote_by_slug(env, game1.slug, "user-3")
+    assert third.json()["voted"] is True
+    assert third.json()["votes"] == 1
+    second_voter = vote_by_slug(env, game1.slug, "user-2")
+    assert second_voter.json()["voted"] is True
+    assert second_voter.json()["votes"] == 2
+    assert vote_by_slug(env, game2.slug, "user-1").json()["votes"] == 1
+    assert vote_by_slug(env, game1.slug, "user-2").json()["votes"] == 1
+
+    board = daily(env)
+    votes_by_slug = {entry["game"]["slug"]: entry["votes"] for entry in board["entries"]}
+    assert votes_by_slug == {game1.slug: 1, game2.slug: 1}
+
+    for day in (today - timedelta(days=1), today + timedelta(days=1)):
+        closed = vote_by_slug(env, game1.slug, "user-3", theme_date=day)
+        assert closed.status_code == 409
+        assert closed.json()["detail"] == "Voting is closed for this daily theme."
+
+    asyncio.run(env.social.ensure_daily_theme(today))
+    env.social.themes[today].active = False
+    inactive = vote_by_slug(env, game1.slug, "user-3")
+    assert inactive.status_code == 409
+    assert inactive.json()["detail"] == "Voting is closed for this daily theme."
+
+    invalid = env.client.post(
+        f"/api/daily/not-a-date/games/by-slug/{game1.slug}/vote",
+        headers=h("user-3"),
+    )
+    assert invalid.status_code == 422
 
 
 def test_daily_board_ranking_visibility_and_pagination(env: DailyEnv) -> None:

@@ -126,6 +126,19 @@ class FakeSocialStore:
                 return clone_submission(row), clone_game(game)
         return None
 
+    async def get_daily_submission_by_slug(
+        self,
+        theme_date: date,
+        slug: str,
+    ) -> tuple[GameSubmission, Game] | None:
+        for row in self.submissions.values():
+            if row.theme_date != theme_date:
+                continue
+            game = self.games.rows.get(row.game_id)
+            if game is not None and game.slug == slug:
+                return clone_submission(row), clone_game(game)
+        return None
+
     def _vote_count(self, theme_date: date, game_id: UUID) -> int:
         return sum(
             1

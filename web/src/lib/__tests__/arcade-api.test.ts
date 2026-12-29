@@ -8,6 +8,9 @@ import {
   deleteGame,
   deleteUsageLimits,
   generateGame,
+  getDaily,
+  getGallery,
+  getLeaderboard,
   getPublicGame,
   getUsageSummary,
   listConnections,
@@ -19,7 +22,9 @@ import {
   putUsageLimits,
   recordGamePlay,
   remixGame,
+  submitDailyGame,
   testConnection,
+  toggleDailyVoteBySlug,
   toggleGameLike,
   unpublishGame,
   updateConnection,
@@ -517,5 +522,103 @@ describe("public share, games and dashboard endpoints", () => {
     );
     expect(calls[2]?.url).toBe("/api/arcade/usage/alerts/a1/acknowledge");
     expect(calls[2]?.method).toBe("POST");
+  });
+});
+
+describe("daily, gallery and leaderboard endpoints", () => {
+  test("public daily, gallery and leaderboard reads omit auth and build queries", async () => {
+    installFetch((call) => {
+      if (call.url.startsWith("/api/arcade/gallery")) {
+        return json({
+          items: [],
+          total: 0,
+          page: 1,
+          page_size: 12,
+          pages: 0,
+          template: null,
+          sort: "newest",
+          q: null,
+        });
+      }
+      if (call.url.startsWith("/api/arcade/leaderboard")) {
+        return json({ items: [], total: 0, page: 1, page_size: 5, pages: 0 });
+      }
+      return json({
+        date: "2026-12-29",
+        theme: "Chai chaos",
+        description: "Make a tiny chai game.",
+        active: true,
+        voting_open: true,
+        entries: [],
+        total: 0,
+        limit: 50,
+        offset: 0,
+      });
+    });
+
+    await getDaily();
+    await getDaily("2026-12-29", { limit: 10, offset: 20 });
+    await getGallery({ template: "runner", q: "chai", sort: "top", page: 2, pageSize: 24 });
+    await getLeaderboard({ page: 3, pageSize: 5 });
+
+    expect(calls.map((call) => call.url)).toEqual([
+      "/api/arcade/daily",
+      "/api/arcade/daily/2026-12-29?limit=10&offset=20",
+      "/api/arcade/gallery?page=2&page_size=24&template=runner&sort=top&q=chai",
+      "/api/arcade/leaderboard?page=3&page_size=5",
+    ]);
+    for (const call of calls) {
+      expect(call.method).toBe("GET");
+      expect(call.headers.get("Authorization")).toBeNull();
+    }
+  });
+
+  test("daily submit and slug vote send bearer auth and snake_case body", async () => {
+    installFetch((call) => {
+      if (call.url.endsWith("/submit")) {
+        return json(
+          {
+            theme_date: "2026-12-29",
+            theme: "Chai chaos",
+            game_id: "game-1",
+            created_at: "2026-12-29T12:00:00Z",
+          },
+          201,
+        );
+      }
+      return json({
+        theme_date: "2026-12-29",
+        slug: "chai-runner 1",
+        voted: true,
+        votes: 4,
+      });
+    });
+
+    const submitted = await submitDailyGame("jwt-token", "2026-12-29", "game-1");
+    expect(submitted.game_id).toBe("game-1");
+    const voted = await toggleDailyVoteBySlug("jwt-token", "2026-12-29", "chai-runner 1");
+    expect(voted.voted).toBe(true);
+    expect(voted.votes).toBe(4);
+
+    expect(calls[0]?.url).toBe("/api/arcade/daily/2026-12-29/submit");
+    expect(calls[0]?.method).toBe("POST");
+    expect(calls[0]?.body).toEqual({ game_id: "game-1" });
+    expect(calls[0]?.headers.get("Authorization")).toBe("Bearer jwt-token");
+    expect(calls[1]?.url).toBe(
+      "/api/arcade/daily/2026-12-29/games/by-slug/chai-runner%201/vote",
+    );
+    expect(calls[1]?.method).toBe("POST");
+    expect(calls[1]?.headers.get("Authorization")).toBe("Bearer jwt-token");
+  });
+
+  test("daily submit surfaces conflict details", async () => {
+    installFetch(() =>
+      json({ detail: "You already submitted a game for this daily theme." }, 409),
+    );
+    await expect(submitDailyGame("tok", "2026-12-29", "game-1")).rejects.toMatchObject({
+      name: "ArcadeApiError",
+      status: 409,
+      message: "You already submitted a game for this daily theme.",
+    });
   });
 });

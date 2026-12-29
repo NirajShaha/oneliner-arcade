@@ -4,6 +4,7 @@ export interface RecordedRequest {
   headers: Headers;
   body: unknown;
   rawBody: string | null;
+  cache?: RequestCache;
 }
 
 export function jsonResponse(body: unknown, status = 200): Response {
@@ -36,7 +37,14 @@ export function mockFetch(
         body = rawBody;
       }
     }
-    const request: RecordedRequest = { url, method, headers, body, rawBody };
+    const request: RecordedRequest = {
+      url,
+      method,
+      headers,
+      body,
+      rawBody,
+      cache: init?.cache,
+    };
     requests.push(request);
     return handler(request);
   }) as typeof fetch;

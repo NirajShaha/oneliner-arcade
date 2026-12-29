@@ -48,6 +48,12 @@ class SocialStore(Protocol):
         game_id: UUID,
     ) -> tuple[GameSubmission, Game] | None: ...
 
+    async def get_daily_submission_by_slug(
+        self,
+        theme_date: date,
+        slug: str,
+    ) -> tuple[GameSubmission, Game] | None: ...
+
     async def list_daily_entries(
         self,
         theme_date: date,
@@ -178,6 +184,24 @@ class SqlSocialStore:
             .where(
                 GameSubmission.theme_date == theme_date,
                 GameSubmission.game_id == game_id,
+            )
+        )
+        row = result.first()
+        if row is None:
+            return None
+        return row[0], row[1]
+
+    async def get_daily_submission_by_slug(
+        self,
+        theme_date: date,
+        slug: str,
+    ) -> tuple[GameSubmission, Game] | None:
+        result = await self._session.execute(
+            select(GameSubmission, Game)
+            .join(Game, Game.id == GameSubmission.game_id)
+            .where(
+                GameSubmission.theme_date == theme_date,
+                Game.slug == slug,
             )
         )
         row = result.first()
