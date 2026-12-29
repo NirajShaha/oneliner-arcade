@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Gamepad2, LogOut, UserRound } from "lucide-react";
+import { Gamepad2, LayoutDashboard, LogOut, UserRound } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -45,6 +45,11 @@ export function SiteHeader() {
           <Link className="transition hover:text-foreground" href="/#daily">
             Daily drop
           </Link>
+          {session ? (
+            <Link className="transition hover:text-foreground" href="/dashboard">
+              Dashboard
+            </Link>
+          ) : null}
         </nav>
 
         <div className="flex items-center gap-2">
@@ -56,6 +61,17 @@ export function SiteHeader() {
                 <Link href="/play">
                   <Gamepad2 className="size-4" />
                   Play
+                </Link>
+              </Button>
+              <Button
+                asChild
+                variant="outline"
+                size="icon-lg"
+                className="lg:hidden"
+                aria-label="Dashboard"
+              >
+                <Link href="/dashboard">
+                  <LayoutDashboard className="size-4" />
                 </Link>
               </Button>
               <Button asChild variant="ghost" size="lg" className="hidden sm:inline-flex">
