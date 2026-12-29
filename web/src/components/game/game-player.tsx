@@ -11,6 +11,7 @@ import {
 import {
   ChevronLeft,
   ChevronRight,
+  Download,
   Heart,
   Pause,
   Play,
@@ -18,21 +19,32 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { createGameAudio, type GameSound } from "@/game/audio";
 import { renderGame, withAlpha } from "@/game/render";
+import { downloadShareCard } from "@/game/share-card";
 import {
   WORLD_HEIGHT,
   WORLD_WIDTH,
+  activateMatchCursor,
   createGameState,
   createInput,
+  flipCardAt,
   getHud,
   isPlayableSpec,
+  matchCardIndexAt,
+  moveMatchCursor,
+  moveWhackCursor,
   pauseGame,
   resumeGame,
+  roundDurationMs,
   startGame,
   stepGame,
+  whackSlot,
+  whackSlotAt,
+  type CursorDirection,
   type GameEvent,
   type GameHud,
   type GameInput,
@@ -66,6 +78,20 @@ function soundForEvent(event: GameEvent): GameSound | null {
       return "jump";
     case "slide":
       return "slide";
+    case "whack":
+      return "whack";
+    case "bomb":
+      return "bomb";
+    case "whiff":
+      return "click";
+    case "flip":
+      return "flip";
+    case "match":
+      return "match";
+    case "mismatch":
+      return "mismatch";
+    case "peek-end":
+      return "peek";
     case "win":
       return "win";
     case "lose":
@@ -82,7 +108,10 @@ function sameHud(a: GameHud, b: GameHud): boolean {
     a.lives === b.lives &&
     Math.ceil(a.timeLeftMs / 1000) === Math.ceil(b.timeLeftMs / 1000) &&
     Math.round(a.progress * 200) === Math.round(b.progress * 200) &&
-    (a.slowMs > 0) === (b.slowMs > 0)
+    (a.slowMs > 0) === (b.slowMs > 0) &&
+    (a.peekMs > 0) === (b.peekMs > 0) &&
+    a.pairsMatched === b.pairsMatched &&
+    a.pairsTotal === b.pairsTotal
   );
 }
 
@@ -94,29 +123,77 @@ function formatSeconds(ms: number): string {
 }
 
 function templateLabel(template: PlayableGameSpec["template"]): string {
-  return template === "catcher" ? "Catcher" : "Runner";
+  if (template === "catcher") return "Catcher";
+  if (template === "runner") return "Runner";
+  if (template === "whack") return "Whack";
+  return "Match";
 }
 
 function initialHud(spec: PlayableGameSpec): GameHud {
+  const lives = spec.template === "match" ? 0 : spec.lives;
   return {
     status: "ready",
     score: 0,
-    lives: spec.lives,
-    maxLives: spec.lives,
-    timeLeftMs: spec.duration_seconds * 1000,
+    lives,
+    maxLives: lives,
+    timeLeftMs: roundDurationMs(spec),
     elapsedMs: 0,
     progress: 0,
     template: spec.template,
     slowMs: 0,
+    peekMs: 0,
+    pairsMatched: 0,
+    pairsTotal: spec.template === "match" ? spec.card_pairs : 0,
   };
 }
 
+function keyboardHint(spec: PlayableGameSpec): string {
+  if (spec.template === "catcher") {
+    return "Arrow keys or drag to move · catch good, dodge bad";
+  }
+  if (spec.template === "runner") {
+    return "Space / ↑ jump · ↓ slide · grab collectibles";
+  }
+  if (spec.template === "whack") {
+    return "Arrows move + Space whacks · 1–9 jumps straight to a slot";
+  }
+  return "Arrows move · Space / Enter flips the selected card";
+}
+
+function directionForKey(key: string): CursorDirection | null {
+  if (key === "ArrowLeft" || key === "a" || key === "A") return "left";
+  if (key === "ArrowRight" || key === "d" || key === "D") return "right";
+  if (key === "ArrowUp" || key === "w" || key === "W") return "up";
+  if (key === "ArrowDown" || key === "s" || key === "S") return "down";
+  return null;
+}
+
+function whackSlotForKey(key: string): number | null {
+  if (key.length === 1 && key >= "1" && key <= "9") return Number(key) - 1;
+  return null;
+}
+
+function bottomHint(hud: GameHud): string {
+  if (hud.template === "catcher") {
+    return `Catch good items · dodge bad ones · ${hud.maxLives} lives`;
+  }
+  if (hud.template === "runner") {
+    return `Jump ground obstacles · slide under flying ones · ${hud.maxLives} lives`;
+  }
+  if (hud.template === "whack") {
+    return `Whack targets · avoid bombs · ${hud.maxLives} lives`;
+  }
+  return `Find all matching pairs · ${hud.pairsTotal} pairs`;
+}
+
 /**
- * Renders the Canvas engine for a validated GameSpec. Catcher and Runner are
- * playable now; Whack and Match arrive in the next engine session.
+ * Renders the fixed Canvas engine for a validated GameSpec (Catcher, Runner,
+ * Whack and Match). Unknown runtime shapes show a calm fallback card.
  */
 export function GamePlayer(props: GamePlayerProps) {
   if (!isPlayableSpec(props.spec)) {
+    const rawTitle = (props.spec as unknown as { title?: unknown }).title;
+    const fallbackTitle = typeof rawTitle === "string" ? rawTitle : "Unsupported game";
     return (
       <div
         className={cn(
@@ -127,10 +204,9 @@ export function GamePlayer(props: GamePlayerProps) {
         <p className="font-mono text-[10px] tracking-[0.2em] text-primary uppercase">
           Canvas engine
         </p>
-        <p className="mt-3 font-display text-2xl font-semibold">{props.spec.title}</p>
+        <p className="mt-3 font-display text-2xl font-semibold">{fallbackTitle}</p>
         <p className="mt-2 text-sm text-muted-foreground">
-          The {props.spec.template} template arrives in the next build. Catcher and Runner
-          are playable now.
+          This game template is not supported by the engine.
         </p>
       </div>
     );
@@ -286,6 +362,35 @@ function PlayableGame({ spec, className, random, onGameEnd }: PlayableGameProps)
     scheduleFrame();
   }, [cancelLoop, draw, scheduleFrame, spec]);
 
+  const applyEvents = useCallback(
+    (nextState: GameState, events: GameEvent[]) => {
+      playSounds(events);
+      draw();
+      const nextHud = getHud(nextState, spec);
+      setHud((previous) => (sameHud(previous, nextHud) ? previous : nextHud));
+      if (nextState.status !== "playing") {
+        cancelLoop();
+        setStatus(nextState.status);
+        if (nextState.status === "won" || nextState.status === "lost") {
+          onEndRef.current?.({ status: nextState.status, score: nextState.score });
+        }
+      }
+    },
+    [cancelLoop, draw, playSounds, spec],
+  );
+
+  const handleShareCard = useCallback(() => {
+    const state = stateRef.current;
+    if (!state) return;
+    void downloadShareCard(spec, { score: state.score, status: state.status })
+      .then((filename) => {
+        toast.success("Share card saved", { description: filename });
+      })
+      .catch(() => {
+        toast.error("Could not save the share card");
+      });
+  }, [spec]);
+
   const handlePause = useCallback(() => {
     const state = stateRef.current;
     if (!state || !pauseGame(state)) return;
@@ -345,17 +450,70 @@ function PlayableGame({ spec, className, random, onGameEnd }: PlayableGameProps)
       const state = stateRef.current;
       if (!state || isInteractiveTarget(event.target)) return;
       const key = event.key;
-      const playing = state.status === "playing";
+      const status = state.status;
+      const playing = status === "playing";
+
+      if (status === "ready" || status === "won" || status === "lost") {
+        if (key === " " || key === "Spacebar" || key === "Enter") {
+          event.preventDefault();
+          startFresh();
+        }
+        return;
+      }
+      if (key === "p" || key === "P" || key === "Escape") {
+        if (playing) {
+          event.preventDefault();
+          handlePause();
+        } else if (status === "paused") {
+          event.preventDefault();
+          handleResume();
+        }
+        return;
+      }
+      if (!playing) return;
+
+      if (spec.template === "whack" && state.template === "whack") {
+        const direction = directionForKey(key);
+        if (direction) {
+          event.preventDefault();
+          moveWhackCursor(state, direction);
+          draw();
+          return;
+        }
+        const slot = whackSlotForKey(key);
+        if (slot !== null) {
+          event.preventDefault();
+          applyEvents(state, whackSlot(state, spec, slot));
+          return;
+        }
+        if (key === " " || key === "Spacebar" || key === "Enter") {
+          event.preventDefault();
+          applyEvents(state, whackSlot(state, spec, state.cursor));
+        }
+        return;
+      }
+
+      if (spec.template === "match" && state.template === "match") {
+        const direction = directionForKey(key);
+        if (direction) {
+          event.preventDefault();
+          moveMatchCursor(state, spec, direction);
+          draw();
+          return;
+        }
+        if (key === " " || key === "Spacebar" || key === "Enter") {
+          event.preventDefault();
+          applyEvents(state, activateMatchCursor(state, spec));
+        }
+        return;
+      }
+
       if (key === "ArrowLeft" || key === "a" || key === "A") {
-        if (playing) {
-          inputRef.current.left = true;
-          event.preventDefault();
-        }
+        inputRef.current.left = true;
+        event.preventDefault();
       } else if (key === "ArrowRight" || key === "d" || key === "D") {
-        if (playing) {
-          inputRef.current.right = true;
-          event.preventDefault();
-        }
+        inputRef.current.right = true;
+        event.preventDefault();
       } else if (
         key === " " ||
         key === "Spacebar" ||
@@ -363,29 +521,13 @@ function PlayableGame({ spec, className, random, onGameEnd }: PlayableGameProps)
         key === "w" ||
         key === "W"
       ) {
-        if (state.status === "ready" || state.status === "won" || state.status === "lost") {
-          event.preventDefault();
-          startFresh();
-        } else if (playing) {
-          event.preventDefault();
-          inputRef.current.jump = true;
-        }
+        event.preventDefault();
+        inputRef.current.jump = true;
       } else if (key === "ArrowDown" || key === "s" || key === "S") {
-        if (playing) {
-          inputRef.current.slide = true;
-          event.preventDefault();
-        }
-      } else if (key === "p" || key === "P" || key === "Escape") {
-        if (playing) {
-          event.preventDefault();
-          handlePause();
-        } else if (state.status === "paused") {
-          event.preventDefault();
-          handleResume();
-        }
+        event.preventDefault();
+        inputRef.current.slide = true;
       }
     }
-
     function onKeyUp(event: KeyboardEvent) {
       const key = event.key;
       if (key === "ArrowLeft" || key === "a" || key === "A") {
@@ -421,7 +563,7 @@ function PlayableGame({ spec, className, random, onGameEnd }: PlayableGameProps)
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [handlePause, handleResume, startFresh]);
+  }, [applyEvents, draw, handlePause, handleResume, spec, startFresh]);
 
   const setHold = useCallback((key: HoldKey, active: boolean) => {
     inputRef.current[key] = active;
@@ -442,13 +584,24 @@ function PlayableGame({ spec, className, random, onGameEnd }: PlayableGameProps)
     };
   }
 
+  function worldPointFromEvent(
+    event: ReactPointerEvent<HTMLCanvasElement>,
+  ): { x: number; y: number } | null {
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      x: ((event.clientX - rect.left) / rect.width) * WORLD_WIDTH,
+      y: ((event.clientY - rect.top) / rect.height) * WORLD_HEIGHT,
+    };
+  }
+
   function updatePointerTarget(event: ReactPointerEvent<HTMLCanvasElement>) {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    const x = ((event.clientX - rect.left) / rect.width) * WORLD_WIDTH;
-    inputRef.current.pointerX = Math.min(WORLD_WIDTH - 46, Math.max(46, x));
+    const point = worldPointFromEvent(event);
+    if (!point) return;
+    inputRef.current.pointerX = Math.min(
+      WORLD_WIDTH - 46,
+      Math.max(46, point.x),
+    );
   }
 
   function handleCanvasPointerDown(event: ReactPointerEvent<HTMLCanvasElement>) {
@@ -463,8 +616,27 @@ function PlayableGame({ spec, className, random, onGameEnd }: PlayableGameProps)
         // pointer capture is optional
       }
       updatePointerTarget(event);
-    } else {
+      return;
+    }
+    if (spec.template === "runner") {
       inputRef.current.jump = true;
+      return;
+    }
+
+    const point = worldPointFromEvent(event);
+    if (!point) return;
+    if (spec.template === "whack" && state.template === "whack") {
+      const slot = whackSlotAt(point.x, point.y);
+      if (slot !== null) {
+        applyEvents(state, whackSlot(state, spec, slot));
+      }
+      return;
+    }
+    if (spec.template === "match" && state.template === "match") {
+      const index = matchCardIndexAt(spec, point.x, point.y);
+      if (index !== null) {
+        applyEvents(state, flipCardAt(state, spec, index));
+      }
     }
   }
 
@@ -477,7 +649,7 @@ function PlayableGame({ spec, className, random, onGameEnd }: PlayableGameProps)
   function handleCanvasPointerEnd(event: ReactPointerEvent<HTMLCanvasElement>) {
     if (spec.template === "catcher") {
       inputRef.current.pointerX = null;
-    } else {
+    } else if (spec.template === "runner") {
       inputRef.current.jump = false;
     }
     try {
@@ -524,6 +696,16 @@ function PlayableGame({ spec, className, random, onGameEnd }: PlayableGameProps)
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            className="size-9"
+            aria-label="Download share card"
+            onClick={handleShareCard}
+          >
+            <Download className="size-4" />
+          </Button>
           <Button
             type="button"
             variant="outline"
@@ -594,6 +776,18 @@ function PlayableGame({ spec, className, random, onGameEnd }: PlayableGameProps)
                 SLOW
               </span>
             ) : null}
+            {status === "playing" && hud.peekMs > 0 ? (
+              <span
+                className="rounded-full border px-2 py-1"
+                style={{
+                  borderColor: withAlpha(palette.accent, 0.5),
+                  color: palette.accent,
+                  backgroundColor: "rgba(8, 8, 11, 0.7)",
+                }}
+              >
+                PEEK
+              </span>
+            ) : null}
             <span
               className="rounded-full border bg-[#08080b]/70 px-2.5 py-1 backdrop-blur-sm"
               style={{
@@ -604,23 +798,36 @@ function PlayableGame({ spec, className, random, onGameEnd }: PlayableGameProps)
               TIME {formatSeconds(hud.timeLeftMs)}
             </span>
           </span>
-          <span
-            className="flex items-center gap-1 rounded-full border bg-[#08080b]/70 px-2.5 py-1 backdrop-blur-sm"
-            aria-label={`${hud.lives} lives`}
-            style={{ borderColor: withAlpha(palette.danger, 0.35) }}
-          >
-            {Array.from({ length: hud.maxLives }).map((_, index) => (
-              <Heart
-                key={index}
-                className="size-3"
-                style={{
-                  color:
-                    index < hud.lives ? palette.danger : withAlpha(palette.text, 0.25),
-                }}
-                fill={index < hud.lives ? palette.danger : "transparent"}
-              />
-            ))}
-          </span>
+          {hud.maxLives > 0 ? (
+            <span
+              className="flex items-center gap-1 rounded-full border bg-[#08080b]/70 px-2.5 py-1 backdrop-blur-sm"
+              aria-label={`${hud.lives} lives`}
+              style={{ borderColor: withAlpha(palette.danger, 0.35) }}
+            >
+              {Array.from({ length: hud.maxLives }).map((_, index) => (
+                <Heart
+                  key={index}
+                  className="size-3"
+                  style={{
+                    color:
+                      index < hud.lives ? palette.danger : withAlpha(palette.text, 0.25),
+                  }}
+                  fill={index < hud.lives ? palette.danger : "transparent"}
+                />
+              ))}
+            </span>
+          ) : (
+            <span
+              className="rounded-full border bg-[#08080b]/70 px-2.5 py-1 backdrop-blur-sm"
+              aria-label={`${hud.pairsMatched} of ${hud.pairsTotal} pairs matched`}
+              style={{
+                borderColor: withAlpha(palette.primary, 0.35),
+                color: palette.primary,
+              }}
+            >
+              PAIRS {hud.pairsMatched}/{hud.pairsTotal}
+            </span>
+          )}
         </div>
 
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-[#08080b]/60">
@@ -653,9 +860,7 @@ function PlayableGame({ spec, className, random, onGameEnd }: PlayableGameProps)
                   {spec.instructions}
                 </p>
                 <p className="font-mono text-[10px] tracking-[0.1em] text-muted-foreground uppercase">
-                  {spec.template === "catcher"
-                    ? "Arrow keys or drag to move · catch good, dodge bad"
-                    : "Space / ↑ jump · ↓ slide · grab collectibles"}
+                  {keyboardHint(spec)}
                 </p>
                 <Button type="button" size="lg" onClick={startFresh}>
                   <Play className="size-4 fill-current" /> Play now
@@ -696,7 +901,11 @@ function PlayableGame({ spec, className, random, onGameEnd }: PlayableGameProps)
                     color: status === "won" ? palette.primary : palette.danger,
                   }}
                 >
-                  {status === "won" ? "Round cleared" : "Out of lives"}
+                  {status === "won"
+                    ? "Round cleared"
+                    : hud.template === "match"
+                      ? "Time's up"
+                      : "Out of lives"}
                 </p>
                 <h3
                   className="font-display text-2xl font-semibold sm:text-3xl"
@@ -708,9 +917,19 @@ function PlayableGame({ spec, className, random, onGameEnd }: PlayableGameProps)
                   Final score{" "}
                   <span style={{ color: palette.primary }}>{hud.score}</span>
                 </p>
-                <Button type="button" size="lg" onClick={startFresh}>
-                  <RotateCcw className="size-4" /> Play again
-                </Button>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button type="button" size="lg" onClick={startFresh}>
+                    <RotateCcw className="size-4" /> Play again
+                  </Button>
+                  <Button
+                    type="button"
+                    size="lg"
+                    variant="secondary"
+                    onClick={handleShareCard}
+                  >
+                    <Download className="size-4" /> Share card
+                  </Button>
+                </div>
               </>
             ) : null}
           </div>
@@ -739,7 +958,7 @@ function PlayableGame({ spec, className, random, onGameEnd }: PlayableGameProps)
               Right <ChevronRight className="size-4" />
             </Button>
           </div>
-        ) : (
+        ) : spec.template === "runner" ? (
           <div className="flex flex-1 items-center gap-2">
             <Button
               type="button"
@@ -760,6 +979,12 @@ function PlayableGame({ spec, className, random, onGameEnd }: PlayableGameProps)
               Slide
             </Button>
           </div>
+        ) : (
+          <div className="flex h-11 flex-1 items-center justify-center rounded-lg border border-border/70 bg-card/40 px-3 text-center font-mono text-[10px] tracking-[0.1em] text-muted-foreground uppercase">
+            {spec.template === "whack"
+              ? "Tap a pop-up · arrows + Space · 1–9"
+              : "Tap two cards · arrows + Space"}
+          </div>
         )}
       </div>
 
@@ -767,9 +992,7 @@ function PlayableGame({ spec, className, random, onGameEnd }: PlayableGameProps)
         className="px-1 pt-2 text-center font-mono text-[10px] tracking-[0.1em] uppercase"
         style={{ color: withAlpha(palette.text, 0.55) }}
       >
-        {spec.template === "catcher"
-          ? `Catch good items · dodge bad ones · ${hud.maxLives} lives`
-          : `Jump ground obstacles · slide under flying ones · ${hud.maxLives} lives`}
+        {bottomHint(hud)}
       </p>
     </div>
   );

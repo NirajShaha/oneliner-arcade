@@ -2,15 +2,24 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import { createFakeCanvasContext, type FakeCanvasContext } from "@/test/fake-canvas";
-import { DEMO_CATCHER_SPEC, DEMO_RUNNER_SPEC } from "@/game/demo-specs";
+import {
+  DEMO_CATCHER_SPEC,
+  DEMO_MATCH_SPEC,
+  DEMO_RUNNER_SPEC,
+  DEMO_WHACK_SPEC,
+} from "@/game/demo-specs";
 import {
   GROUND_Y,
+  createMatchState,
   createSeededRandom,
+  matchCardRect,
 } from "@/game/simulation";
 import type {
   CatcherGameSpec,
   GameSpec,
+  MatchGameSpec,
   RunnerGameSpec,
+  WhackGameSpec,
 } from "@/game/spec";
 import { GamePlayer } from "../game-player";
 
@@ -124,6 +133,63 @@ function renderRunner(
   return { spec, view };
 }
 
+function renderWhack(
+  overrides: Partial<WhackGameSpec> = {},
+  options: {
+    random?: () => number;
+    onGameEnd?: (result: { status: "won" | "lost"; score: number }) => void;
+  } = {},
+) {
+  const spec: WhackGameSpec = { ...DEMO_WHACK_SPEC, ...overrides };
+  const view = render(
+    <GamePlayer spec={spec} random={options.random} onGameEnd={options.onGameEnd} />,
+  );
+  return { spec, view };
+}
+
+function renderMatch(
+  overrides: Partial<MatchGameSpec> = {},
+  options: {
+    random?: () => number;
+    onGameEnd?: (result: { status: "won" | "lost"; score: number }) => void;
+  } = {},
+) {
+  const spec: MatchGameSpec = { ...DEMO_MATCH_SPEC, ...overrides };
+  const view = render(
+    <GamePlayer spec={spec} random={options.random} onGameEnd={options.onGameEnd} />,
+  );
+  return { spec, view };
+}
+
+function sequenceRandom(values: number[]): () => number {
+  let index = 0;
+  return () => {
+    const value = values[Math.min(index, values.length - 1)] ?? 0.5;
+    index += 1;
+    return value;
+  };
+}
+
+/** Give a canvas a 480x360 CSS box so pointer coordinates map 1:1 to world units. */
+function useWorldRect(canvas: HTMLCanvasElement): void {
+  canvas.getBoundingClientRect = () =>
+    ({
+      left: 0,
+      top: 0,
+      width: 480,
+      height: 360,
+      right: 480,
+      bottom: 360,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    }) as DOMRect;
+}
+
+function clickCanvasAt(canvas: HTMLCanvasElement, x: number, y: number): void {
+  fireEvent.pointerDown(canvas, { clientX: x, clientY: y, pointerId: 1 });
+}
+
 describe("GamePlayer ready screens", () => {
   test("Catcher ready screen shows HUD, instructions, controls and initial canvas draw", () => {
     renderCatcher();
@@ -162,25 +228,20 @@ describe("GamePlayer ready screens", () => {
     ).toBeTruthy();
   });
 
-  test("Whack and Match show the next-build placeholder instead of a canvas", () => {
-    for (const template of ["whack", "match"] as const) {
-      const spec = {
-        ...DEMO_CATCHER_SPEC,
-        template,
-        title: `${template} teaser`,
-      } as unknown as GameSpec;
-      const view = render(<GamePlayer spec={spec} />);
-      expect(screen.getByText(`${template} teaser`)).toBeTruthy();
-      expect(screen.getByText("Canvas engine")).toBeTruthy();
-      expect(
-        screen.getByText(
-          `The ${template} template arrives in the next build. Catcher and Runner are playable now.`,
-        ),
-      ).toBeTruthy();
-      expect(screen.queryByRole("button", { name: "Play now" })).toBeNull();
-      expect(screen.queryByLabelText(/game canvas/)).toBeNull();
-      view.unmount();
-    }
+  test("unknown templates show the fallback card instead of a canvas", () => {
+    const spec = {
+      ...DEMO_CATCHER_SPEC,
+      template: "mystery",
+      title: "Mystery Game",
+    } as unknown as GameSpec;
+    render(<GamePlayer spec={spec} />);
+    expect(screen.getByText("Mystery Game")).toBeTruthy();
+    expect(screen.getByText("Canvas engine")).toBeTruthy();
+    expect(
+      screen.getByText("This game template is not supported by the engine."),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Play now" })).toBeNull();
+    expect(screen.queryByLabelText(/game canvas/)).toBeNull();
   });
 });
 
@@ -468,6 +529,308 @@ describe("Runner gameplay", () => {
     fireEvent.click(screen.getByRole("button", { name: "Play again" }));
     expect(screen.queryByText("Round cleared")).toBeNull();
     expect(frames.pending.size).toBe(1);
+  });
+});
+
+describe("Whack gameplay", () => {
+  test("ready screen shows timer, lives and whack controls", () => {
+    renderWhack();
+    expect(screen.getByText("Whack · canvas engine")).toBeTruthy();
+    expect(screen.getByText(DEMO_WHACK_SPEC.instructions)).toBeTruthy();
+    expect(
+      screen.getByText("Arrows move + Space whacks · 1–9 jumps straight to a slot"),
+    ).toBeTruthy();
+    expect(screen.getByText("SCORE 0000")).toBeTruthy();
+    expect(screen.getByText("TIME 0:30")).toBeTruthy();
+    expect(screen.getByLabelText("3 lives")).toBeTruthy();
+    expect(screen.getByText("Tap a pop-up · arrows + Space · 1–9")).toBeTruthy();
+    expect(screen.getByText("Whack targets · avoid bombs · 3 lives")).toBeTruthy();
+    expect(screen.queryByLabelText("Jump")).toBeNull();
+    expect(screen.queryByLabelText("Slide")).toBeNull();
+    expect(screen.getByLabelText("Download share card")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Play now" })).toBeTruthy();
+  });
+
+  test("tapping a spawned target scores and tapping an empty slot is a whiff", () => {
+    const { view } = renderWhack(
+      { bombs: [], spawn_interval_ms: 5000, target_lifetime_ms: 2000 },
+      { random: () => 0 },
+    );
+    const canvas = screen.getByLabelText(
+      "Whack the Monday Blues game canvas",
+    ) as HTMLCanvasElement;
+    useWorldRect(canvas);
+    const fake = fakeFor("Whack the Monday Blues game canvas");
+
+    fireEvent.click(screen.getByRole("button", { name: "Play now" }));
+    advanceGame(50);
+    expect(fake.textCalls.some((call) => call.text === "Email")).toBe(true);
+    expect(screen.getByText("SCORE 0000")).toBeTruthy();
+
+    fake.reset();
+    clickCanvasAt(canvas, 108, 100);
+    expect(screen.getByText("SCORE 0010")).toBeTruthy();
+    expect(fake.textCalls.some((call) => call.text === "Email")).toBe(false);
+    expect(screen.getByLabelText("3 lives")).toBeTruthy();
+
+    clickCanvasAt(canvas, 240, 100);
+    expect(screen.getByText("SCORE 0010")).toBeTruthy();
+    view.unmount();
+  });
+
+  test("tapping the bomb costs the last life and shows the lose overlay", () => {
+    const results: Array<{ status: "won" | "lost"; score: number }> = [];
+    renderWhack(
+      { lives: 1, spawn_interval_ms: 5000, target_lifetime_ms: 2000 },
+      { random: () => 0, onGameEnd: (result) => results.push(result) },
+    );
+    const canvas = screen.getByLabelText(
+      "Whack the Monday Blues game canvas",
+    ) as HTMLCanvasElement;
+    useWorldRect(canvas);
+    const fake = fakeFor("Whack the Monday Blues game canvas");
+
+    fireEvent.click(screen.getByRole("button", { name: "Play now" }));
+    advanceGame(50);
+    expect(fake.textCalls.some((call) => call.text === "Blues Bomb")).toBe(true);
+
+    clickCanvasAt(canvas, 108, 100);
+    expect(screen.getByText("Out of lives")).toBeTruthy();
+    expect(screen.getByText(DEMO_WHACK_SPEC.lose_message)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Share card" })).toBeTruthy();
+    expect(results).toEqual([{ status: "lost", score: 0 }]);
+    expect(frames.pending.size).toBe(0);
+  });
+
+  test("keyboard 1-9 whacks directly; arrows move the cursor and Space whacks it", () => {
+    renderWhack(
+      { bombs: [], spawn_interval_ms: 5000, target_lifetime_ms: 2000 },
+      { random: () => 0 },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Play now" }));
+    advanceGame(50);
+    fireEvent.keyDown(window, { key: "1" });
+    expect(screen.getByText("SCORE 0010")).toBeTruthy();
+  });
+
+  test("arrow keys move the cursor ring and Space whacks the selected slot", () => {
+    renderWhack(
+      { bombs: [], spawn_interval_ms: 5000, target_lifetime_ms: 2000 },
+      // With no bombs the spawn rolls are: slot = floor(0.12 * 9) = 1, wobble, target 0.
+      { random: sequenceRandom([0.12, 0.5, 0]) },
+    );
+    const canvas = screen.getByLabelText(
+      "Whack the Monday Blues game canvas",
+    ) as HTMLCanvasElement;
+    useWorldRect(canvas);
+    const fake = fakeFor("Whack the Monday Blues game canvas");
+
+    fireEvent.click(screen.getByRole("button", { name: "Play now" }));
+    advanceGame(50);
+    expect(fake.textCalls.some((call) => call.text === "Email")).toBe(true);
+
+    fireEvent.keyDown(window, { key: "ArrowUp" });
+    fireEvent.keyDown(window, { key: " " });
+    expect(screen.getByText("SCORE 0010")).toBeTruthy();
+  });
+
+  test("Whack round timer win shows the win overlay and share button", () => {
+    const results: Array<{ status: "won" | "lost"; score: number }> = [];
+    renderWhack(
+      { round_duration_seconds: 1, spawn_interval_ms: 5000, bombs: [] },
+      { random: () => 0, onGameEnd: (result) => results.push(result) },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Play now" }));
+    expect(screen.getByText("TIME 0:01")).toBeTruthy();
+    advanceGame(1200);
+    expect(screen.getByText("Round cleared")).toBeTruthy();
+    expect(screen.getByText(DEMO_WHACK_SPEC.win_message)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Play again" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Share card" })).toBeTruthy();
+    expect(results).toEqual([{ status: "won", score: 0 }]);
+  });
+});
+
+describe("Match gameplay", () => {
+  test("ready screen shows the match timer, pairs counter and controls", () => {
+    renderMatch();
+    expect(screen.getByText("Match · canvas engine")).toBeTruthy();
+    expect(screen.getByText(DEMO_MATCH_SPEC.instructions)).toBeTruthy();
+    expect(
+      screen.getByText("Arrows move · Space / Enter flips the selected card"),
+    ).toBeTruthy();
+    expect(screen.getByText("SCORE 0000")).toBeTruthy();
+    expect(screen.getByText("TIME 1:00")).toBeTruthy();
+    expect(screen.getByText("PAIRS 0/4")).toBeTruthy();
+    expect(screen.getByLabelText("0 of 4 pairs matched")).toBeTruthy();
+    expect(screen.queryByText("PEEK")).toBeNull();
+    expect(screen.queryByLabelText("3 lives")).toBeNull();
+    expect(screen.getByText("Tap two cards · arrows + Space")).toBeTruthy();
+    expect(screen.getByText("Find all matching pairs · 4 pairs")).toBeTruthy();
+    expect(screen.getByLabelText("Download share card")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Play now" })).toBeTruthy();
+  });
+
+  test("peek reveals cards, clicks flip/match/mismatch and all pairs win", () => {
+    const results: Array<{ status: "won" | "lost"; score: number }> = [];
+    const { spec } = renderMatch(
+      { peek_ms: 300 },
+      { random: createSeededRandom(21), onGameEnd: (result) => results.push(result) },
+    );
+    const fake = fakeFor("Chai Memory Match game canvas");
+    const canvas = screen.getByLabelText("Chai Memory Match game canvas") as HTMLCanvasElement;
+    useWorldRect(canvas);
+
+    fireEvent.click(screen.getByRole("button", { name: "Play now" }));
+    expect(screen.getByText("PEEK")).toBeTruthy();
+    expect(screen.getByText("TIME 1:00")).toBeTruthy();
+    const revealed = fake.textCalls
+      .filter((call) => call.name === "fillText" && call.text !== "1L")
+      .map((call) => call.text);
+    expect(revealed).toHaveLength(8);
+    const groups = new Map<string, number[]>();
+    revealed.forEach((name, index) => {
+      const list = groups.get(name) ?? [];
+      list.push(index);
+      groups.set(name, list);
+    });
+    expect(groups.size).toBe(4);
+    for (const indices of groups.values()) expect(indices).toHaveLength(2);
+
+    advanceGame(350);
+    expect(screen.queryByText("PEEK")).toBeNull();
+    fake.reset();
+
+    const clickCard = (index: number) => {
+      const rect = matchCardRect(spec, index);
+      clickCanvasAt(canvas, rect.x + rect.w / 2, rect.y + rect.h / 2);
+    };
+    const pairs = [...groups.entries()];
+    const firstPair = pairs[0]!;
+    clickCard(firstPair[1][0]!);
+    expect(screen.getByText("SCORE 0000")).toBeTruthy();
+    expect(fake.textCalls.some((call) => call.text === firstPair[0])).toBe(true);
+    clickCard(firstPair[1][1]!);
+    expect(screen.getByText("SCORE 0100")).toBeTruthy();
+    expect(screen.getByLabelText("1 of 4 pairs matched")).toBeTruthy();
+
+    const remaining = pairs.slice(1);
+    const mismatchFirst = remaining[0]!;
+    const mismatchSecond = remaining[1]!;
+    fake.reset();
+    clickCard(mismatchFirst[1][0]!);
+    clickCard(mismatchSecond[1][0]!);
+    expect(screen.getByText("SCORE 0100")).toBeTruthy();
+    expect(screen.getByLabelText("1 of 4 pairs matched")).toBeTruthy();
+
+    const blockedPair = remaining[2]!;
+    clickCard(blockedPair[1][0]!);
+    expect(fake.textCalls.some((call) => call.text === blockedPair[0])).toBe(false);
+
+    advanceGame(800);
+    for (const entry of remaining) {
+      clickCard(entry[1][0]!);
+      clickCard(entry[1][1]!);
+    }
+    expect(screen.getByText("SCORE 0400")).toBeTruthy();
+    expect(screen.getByText("Round cleared")).toBeTruthy();
+    expect(screen.getByText(DEMO_MATCH_SPEC.win_message)).toBeTruthy();
+    expect(screen.getByText(/Final score/).textContent).toContain("400");
+    expect(screen.getByRole("button", { name: "Share card" })).toBeTruthy();
+    expect(frames.pending.size).toBe(0);
+    expect(results).toEqual([{ status: "won", score: 400 }]);
+  });
+
+  test("keyboard arrows move the cursor and Space/Enter flip cards", () => {
+    const overrides = { peek_ms: 0 };
+    const spec: MatchGameSpec = { ...DEMO_MATCH_SPEC, ...overrides };
+    const expectedDeck = createMatchState(spec, () => 0.5);
+    renderMatch(overrides, { random: () => 0.5 });
+    const canvas = screen.getByLabelText("Chai Memory Match game canvas") as HTMLCanvasElement;
+    useWorldRect(canvas);
+    const fake = fakeFor("Chai Memory Match game canvas");
+
+    fireEvent.click(screen.getByRole("button", { name: "Play now" }));
+    fake.reset();
+    fireEvent.keyDown(window, { key: " " });
+    const firstCard = expectedDeck.cards[0]!;
+    const firstName = DEMO_MATCH_SPEC.card_items[firstCard.itemIndex]!.name;
+    expect(fake.textCalls.some((call) => call.text === firstName)).toBe(true);
+    expect(screen.getByText("SCORE 0000")).toBeTruthy();
+
+    const matchIndex = expectedDeck.cards.findIndex(
+      (card, index) => index !== 0 && card.itemIndex === firstCard.itemIndex,
+    );
+    expect(matchIndex).toBeGreaterThan(0);
+    const targetRow = Math.floor(matchIndex / 4);
+    const targetCol = matchIndex % 4;
+    for (let step = 0; step < targetCol; step += 1) {
+      fireEvent.keyDown(window, { key: "ArrowRight" });
+    }
+    for (let step = 0; step < targetRow; step += 1) {
+      fireEvent.keyDown(window, { key: "ArrowDown" });
+    }
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(screen.getByText("SCORE 0100")).toBeTruthy();
+    expect(screen.getByLabelText("1 of 4 pairs matched")).toBeTruthy();
+  });
+
+  test("Match timeout shows Time's up and reports the loss", () => {
+    const results: Array<{ status: "won" | "lost"; score: number }> = [];
+    renderMatch(
+      { peek_ms: 0, time_limit_seconds: 1 },
+      { random: () => 0.5, onGameEnd: (result) => results.push(result) },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Play now" }));
+    expect(screen.getByText("TIME 0:01")).toBeTruthy();
+    advanceGame(1200);
+    expect(screen.getByText("Time's up")).toBeTruthy();
+    expect(screen.getByText(DEMO_MATCH_SPEC.lose_message)).toBeTruthy();
+    expect(screen.getByText(/Final score/).textContent).toContain("0");
+    expect(results).toEqual([{ status: "lost", score: 0 }]);
+    expect(frames.pending.size).toBe(0);
+  });
+});
+
+describe("Share card download button", () => {
+  test("renders a share card canvas and triggers a PNG download", async () => {
+    renderCatcher();
+    const downloads: Array<{ download: string; href: string }> = [];
+    const oldToBlob = HTMLCanvasElement.prototype.toBlob;
+    const oldCreate = URL.createObjectURL;
+    const oldRevoke = URL.revokeObjectURL;
+    const oldClick = HTMLAnchorElement.prototype.click;
+    const seen = { blobType: null as string | null };
+    HTMLCanvasElement.prototype.toBlob = function toBlob(
+      callback: BlobCallback,
+      type?: string,
+    ) {
+      seen.blobType = type ?? null;
+      callback(new Blob(["card"], { type: "image/png" }));
+    };
+    URL.createObjectURL = () => "blob:component-share-card";
+    URL.revokeObjectURL = () => undefined;
+    HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement) {
+      downloads.push({ download: this.download, href: this.href });
+    };
+    try {
+      fireEvent.click(screen.getByLabelText("Download share card"));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(seen.blobType).toBe("image/png");
+      expect(downloads).toEqual([
+        {
+          download: "samosas-in-the-sky-oneliner-arcade-card.png",
+          href: "blob:component-share-card",
+        },
+      ]);
+    } finally {
+      HTMLCanvasElement.prototype.toBlob = oldToBlob;
+      URL.createObjectURL = oldCreate;
+      URL.revokeObjectURL = oldRevoke;
+      HTMLAnchorElement.prototype.click = oldClick;
+    }
   });
 });
 

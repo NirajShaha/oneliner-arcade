@@ -188,6 +188,26 @@ describe("GameAudio", () => {
     expect(badOsc.frequency.events[1]?.value).toBe(90);
   });
 
+  test("Whack and Match sounds synthesize the expected tones", () => {
+    const audio = new GameAudio();
+    audio.play("whack");
+    audio.play("bomb");
+    audio.play("flip");
+    audio.play("match");
+    audio.play("mismatch");
+    audio.play("peek");
+    const context = FakeAudioContext.instances[0]!;
+    // 1 + 1 + 1 + 2 + 1 + 1 tones
+    expect(context.oscillators).toHaveLength(7);
+    expect(context.oscillators[0]?.type).toBe("triangle");
+    expect(context.oscillators[1]?.type).toBe("sawtooth");
+    expect(context.oscillators[2]?.frequency.events[0]?.value).toBe(700);
+    expect(context.oscillators[3]?.frequency.events[0]?.value).toBe(740);
+    expect(context.oscillators[4]?.frequency.events[0]?.value).toBe(1100);
+    expect(context.oscillators[5]?.frequency.events[0]?.value).toBe(260);
+    expect(context.oscillators[6]?.type).toBe("sine");
+  });
+
   test("muting suppresses sounds until unmuted", () => {
     const audio = new GameAudio();
     audio.unlock();

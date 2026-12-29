@@ -4,18 +4,24 @@ import { useState } from "react";
 import { Gamepad2, Keyboard, Smartphone } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { DEMO_CATCHER_SPEC, DEMO_RUNNER_SPEC } from "@/game/demo-specs";
-import type { CatcherGameSpec, RunnerGameSpec } from "@/game/spec";
+import {
+  DEMO_CATCHER_SPEC,
+  DEMO_MATCH_SPEC,
+  DEMO_RUNNER_SPEC,
+  DEMO_WHACK_SPEC,
+} from "@/game/demo-specs";
+import { roundDurationMs } from "@/game/simulation";
+import type { GameSpec } from "@/game/spec";
 import { cn } from "@/lib/utils";
 
 import { GamePlayer } from "./game-player";
 
-type BenchKey = "catcher" | "runner";
+type BenchKey = GameSpec["template"];
 
 interface BenchOption {
   key: BenchKey;
   label: string;
-  spec: CatcherGameSpec | RunnerGameSpec;
+  spec: GameSpec;
   controls: string;
   touch: string;
 }
@@ -35,11 +41,30 @@ const OPTIONS: BenchOption[] = [
     controls: "Space / ↑ / W jumps · ↓ / S slides · P pauses",
     touch: "Tap JUMP or SLIDE buttons, or tap the canvas to jump.",
   },
+  {
+    key: "whack",
+    label: "Whack",
+    spec: DEMO_WHACK_SPEC,
+    controls: "Arrows / WASD move the ring · Space whacks · 1–9 direct",
+    touch: "Tap a pop-up target. Never tap the bomb.",
+  },
+  {
+    key: "match",
+    label: "Match",
+    spec: DEMO_MATCH_SPEC,
+    controls: "Arrows / WASD move · Space / Enter flips the selected card",
+    touch: "Tap two cards to test a pair. Peek shows every card first.",
+  },
 ];
 
 export function EngineBench() {
   const [selected, setSelected] = useState<BenchKey>("catcher");
   const option = OPTIONS.find((item) => item.key === selected) ?? OPTIONS[0]!;
+  const roundSeconds = Math.round(roundDurationMs(option.spec) / 1000);
+  const livesLabel =
+    option.spec.template === "match"
+      ? `${option.spec.card_pairs} pairs`
+      : `${option.spec.lives} lives`;
 
   return (
     <div className="mx-auto grid w-full max-w-6xl gap-8 px-4 py-8 sm:px-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:px-8 lg:py-12">
@@ -54,7 +79,7 @@ export function EngineBench() {
             </h1>
           </div>
           <div
-            className="flex items-center gap-1 rounded-full border border-border bg-card p-1"
+            className="flex flex-wrap items-center gap-1 rounded-2xl border border-border bg-card p-1 sm:rounded-full"
             role="group"
             aria-label="Sample game template"
           >
@@ -75,17 +100,13 @@ export function EngineBench() {
         </div>
 
         <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-          Two sample specs rendered by the fixed Next.js Canvas engine. The AI only
+          Four sample specs rendered by the fixed Next.js Canvas engine. The AI only
           supplies this JSON spec — never HTML, CSS or JavaScript. Generated games from
           the studio will load into the same player.
         </p>
 
         <div className="mt-7">
-          <GamePlayer
-            key={option.key}
-            spec={option.spec}
-            className="max-w-[42rem]"
-          />
+          <GamePlayer key={option.key} spec={option.spec} className="max-w-[42rem]" />
         </div>
       </div>
 
@@ -108,11 +129,13 @@ export function EngineBench() {
             </div>
             <div>
               <dt className="text-muted-foreground">Round</dt>
-              <dd className="mt-1 text-foreground">{option.spec.duration_seconds}s</dd>
+              <dd className="mt-1 text-foreground">{roundSeconds}s</dd>
             </div>
             <div>
-              <dt className="text-muted-foreground">Lives</dt>
-              <dd className="mt-1 text-foreground">{option.spec.lives}</dd>
+              <dt className="text-muted-foreground">
+                {option.spec.template === "match" ? "Pairs" : "Lives"}
+              </dt>
+              <dd className="mt-1 text-foreground">{livesLabel}</dd>
             </div>
             <div>
               <dt className="text-muted-foreground">Canvas</dt>
@@ -144,7 +167,8 @@ export function EngineBench() {
             "font-mono text-[10px] leading-relaxed tracking-[0.1em] text-muted-foreground uppercase",
           )}
         >
-          Whack and Match templates join the engine next. Share card export follows.
+          All four templates are live. Use the download button in the player to save a
+          1200 × 630 share card PNG with the game palette, title and sprites.
         </div>
       </aside>
     </div>

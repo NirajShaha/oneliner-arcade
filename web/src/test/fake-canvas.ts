@@ -64,7 +64,14 @@ export function createFakeCanvasContext(): FakeCanvasContext {
     ellipse: (...args: unknown[]) => record("ellipse", args),
     moveTo: (...args: unknown[]) => record("moveTo", args),
     lineTo: (...args: unknown[]) => record("lineTo", args),
+    quadraticCurveTo: (...args: unknown[]) => record("quadraticCurveTo", args),
     rect: (...args: unknown[]) => record("rect", args),
+    measureText: (text: string) => {
+      const font = typeof raw.font === "string" ? raw.font : "16px";
+      const match = /(\d+(?:\.\d+)?)px/.exec(font);
+      const size = match ? Number(match[1]) : 16;
+      return { width: String(text).length * size * 0.56 };
+    },
     fill: (...args: unknown[]) => record("fill", args),
     stroke: (...args: unknown[]) => record("stroke", args),
     fillText: (text: string, x: number, y: number, ...rest: unknown[]) => {

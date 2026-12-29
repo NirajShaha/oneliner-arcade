@@ -4,6 +4,12 @@ export type GameSound =
   | "jump"
   | "slide"
   | "collect"
+  | "whack"
+  | "bomb"
+  | "flip"
+  | "match"
+  | "mismatch"
+  | "peek"
   | "win"
   | "lose"
   | "click";
@@ -26,6 +32,15 @@ const SOUND_MAP: Record<GameSound, ToneSpec[]> = {
     { freq: 880, duration: 0.09, type: "sine" },
     { freq: 1320, duration: 0.1, type: "sine", delay: 0.08 },
   ],
+  whack: [{ freq: 560, to: 240, duration: 0.11, type: "triangle", gain: 0.06 }],
+  bomb: [{ freq: 150, to: 60, duration: 0.3, type: "sawtooth", gain: 0.08 }],
+  flip: [{ freq: 700, to: 980, duration: 0.07, type: "sine" }],
+  match: [
+    { freq: 740, duration: 0.09, type: "triangle" },
+    { freq: 1100, duration: 0.12, type: "triangle", delay: 0.08 },
+  ],
+  mismatch: [{ freq: 260, to: 170, duration: 0.2, type: "triangle" }],
+  peek: [{ freq: 900, duration: 0.06, type: "sine" }],
   win: [
     { freq: 523, duration: 0.13, type: "triangle" },
     { freq: 659, duration: 0.13, type: "triangle", delay: 0.12 },
