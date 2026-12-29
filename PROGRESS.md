@@ -23,4 +23,4 @@
 
 | Session | Date | What | Commit |
 |---|---|---|---|
-| 1 | 2026-12-29 | Repo + FastAPI scaffold, `/healthz`, lint/type/test, CI, ADR-001 | pending |
+| 1 | 2026-12-29 | Repo + FastAPI scaffold, `/healthz`, lint/type/test, CI, ADR-001 | `05bec1e` |
