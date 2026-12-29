@@ -5,8 +5,8 @@
 ## Stack
 
 - **API:** Python 3.15 (`.python-version`), `uv`, FastAPI, Pydantic v2, `pydantic-settings`, httpx, structlog; SQLAlchemy 2 async + asyncpg + Alembic + PostgreSQL 17 (Docker Compose locally)
-- **Web:** Next.js 16.5 App Router, React 19, Tailwind v4, shadcn/ui (Session 3+)
-- **Auth:** Better Auth in Next.js (email/password + Google + GitHub) with its JWT plugin; FastAPI verifies JWT via cached JWKS and owns no passwords/sessions
+- **Web:** Next.js 16.5 App Router, React 19, Tailwind v4, shadcn/ui (radix-nova style), Lucide, Sonner
+- **Auth:** Better Auth 1.7 in Next.js (email/password + optional Google/GitHub) with its JWT plugin (EdDSA keys + JWKS); Drizzle owns the Postgres `auth` schema; FastAPI verifies JWT via cached JWKS and owns no passwords/sessions
 - **AI connections:** per-user provider connections; OpenAI API key for now (no OpenAI ChatGPT partner login); providers: OpenAI, Gemini, Anthropic Claude, OpenRouter, OpenCode, Command Code, Cloudflare Workers AI, NVIDIA NIM, custom OpenAI-compatible
 - **Secrets:** API keys encrypted per user (AES-256-GCM, env master key); write-only after save, masked display, never logged
 - **Usage controls:** token + generation usage records; user-set limits enforced server-side; alerts near limit; hard stop at limit
@@ -18,18 +18,25 @@
 ```text
 api/                 FastAPI app + tests + migrations + (later) evals
   app/               application code (config, db, logging, middleware, routes)
-  migrations/        Alembic env + versions
+  migrations/        Alembic env + versions (public schema)
   tests/             pytest suite
+web/                 Next.js 16.5 + Tailwind v4 + shadcn app
+  src/app/           pages + /api/auth/[...all] Better Auth route
+  src/components/    auth form, site header/footer, shadcn ui/*
+  src/lib/           auth.ts, auth-client.ts, auth-schema.ts, db.ts, utils.ts
+  drizzle/           Drizzle SQL migration for the Postgres auth schema
+  scripts/auth-smoke.ts  end-to-end auth/JWT/JWKS smoke test
 docker-compose.yml   Postgres 17 (local dev)
-.github/workflows/   CI (gitleaks + ruff + mypy + Alembic + pytest with Postgres)
+.github/workflows/   CI (gitleaks + API job + web job with Postgres)
 docs/adr/            architecture decision records
-web/                 Next.js app (Session 3+)
 ```
 
 ## Commands
 
 ```powershell
 docker compose up -d postgres
+
+# API
 cd api
 uv sync --frozen
 Copy-Item .env.example .env
@@ -40,10 +47,23 @@ uv run ruff check .
 uv run ruff format --check .
 uv run mypy app tests
 uv run pytest
+$env:RUN_DB_TESTS = "1"; uv run pytest   # integration test
 
-# Integration test against real Postgres:
-$env:RUN_DB_TESTS = "1"; uv run pytest
+# Web
+cd ..\web
+bun install --frozen-lockfile
+Copy-Item .env.example .env.local
+bun run db:migrate
+bun run dev
+# or: bun run build; bun run start -- -p 3000
+bun run lint
+bun run typecheck
+bun run auth:smoke   # with server running on :3000
 ```
+
+**Web env (`web/.env.local`):** `DATABASE_URL` (shared Postgres; `postgresql+asyncpg://` normalised), `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, optional `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET` + `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `API_URL`. OAuth redirects: `http://localhost:3000/api/auth/callback/github` and `.../google`.
+
+**Web gotchas:** TypeScript is pinned to 5.9.x because typescript-eslint does not support TS 7 yet (shadcn init pulls TS 7 by default). Better Auth CLI must run without `--adapter/--dialect` so it reads `schemaName: "auth"` and generates `pgSchema("auth")`. Drizzle migration SQL must use `CREATE SCHEMA IF NOT EXISTS "auth"` because Drizzle creates the schema for its own migrations table first.
 
 ## Conventions & rules
 
