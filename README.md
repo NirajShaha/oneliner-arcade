@@ -4,7 +4,7 @@
 
 Project 3 portfolio build — Python/FastAPI backend + Next.js 16.5 / Tailwind v4 / shadcn frontend + AI connections with per-user encrypted keys, usage limits and an eval harness.
 
-> **Status:** Session 7 — API scaffold, PostgreSQL + Alembic, Next.js 16.5 + Tailwind v4 + shadcn, Better Auth (email/password + Google + GitHub), FastAPI JWKS JWT verification (`/api/me`), Next proxy protection, strict GameSpec schemas for 4 templates, playability simulator, prompt builder, deterministic mock provider, real provider adapters (OpenAI-compatible, Gemini, Anthropic, Command Code), schema-validation repair retry, encrypted per-user AI connections API (AES-256-GCM), masked keys, test connection and provider/model presets are in place. Usage limits, game generation APIs and the game UI come next (see [`PROGRESS.md`](PROGRESS.md)).
+> **Status:** Session 8 — API scaffold, PostgreSQL + Alembic, Next.js 16.5 + Tailwind v4 + shadcn, Better Auth (email/password + Google + GitHub), FastAPI JWKS JWT verification (`/api/me`), Next proxy protection, strict GameSpec schemas for 4 templates, playability simulator, prompt builder, deterministic mock provider, real provider adapters (OpenAI-compatible, Gemini, Anthropic, Command Code), schema-validation repair retry, encrypted per-user AI connections API (AES-256-GCM), masked keys, test connection, provider/model presets, and server-side usage limits/alerts (usage events, limits CRUD, 80% alerts, atomic pre-call hard stop, usage summary) are in place. Game generation/publish APIs and the game UI come next (see [`PROGRESS.md`](PROGRESS.md)).
 
 ## Stack
 
@@ -13,6 +13,7 @@ Project 3 portfolio build — Python/FastAPI backend + Next.js 16.5 / Tailwind v
 - **Frontend:** Next.js 16.5 App Router, React 19, Tailwind CSS v4, shadcn/ui, Lucide icons, Sonner
 - **App auth:** Better Auth 1.7 — email/password, Google, GitHub; Drizzle auth schema in the Postgres `auth` schema; JWT plugin (EdDSA keys + JWKS) for FastAPI
 - **AI providers (BYOK):** OpenAI, Gemini, Anthropic Claude, OpenRouter, OpenCode, Command Code, Cloudflare Workers AI, NVIDIA NIM, custom OpenAI-compatible; keys encrypted per user with AES-256-GCM
+- **Usage controls:** per-user monthly token limit, daily/monthly generation limits, alert threshold (default 80%), 80% alerts, atomic pre-call hard stop, usage events and summary (`UTC` day/month periods)
 - **Ops:** Docker Compose, GitHub Actions CI (gitleaks + API tests + web checks + auth smoke), stateless API + Postgres
 
 ## Planned architecture
@@ -179,7 +180,37 @@ Every route requires the Better Auth Bearer JWT and only ever touches the caller
 
 **Schema:** Alembic migration `0002_connections` creates `public.connections` (`id` UUID PK, `user_id`, `provider`, `label`, `model`, `account_id`, `base_url`, `encrypted_key`, `key_nonce`, `key_last4`, `encryption_version`, `last_tested_*`, timestamps; unique `(user_id, provider, label)`).
 
-**Tests:** **166 unit tests + 2 Postgres integration tests (168 total)**. Session 7 adds 41 tests: crypto round-trip/AAD/tamper/key format tests (10), connections API tests with an in-memory store + recording provider factory (29) covering auth, create/list/get/update/delete, ownership isolation, label conflicts, provider config validation, API-key redaction in `422` responses, key rotation, test success/failure/decrypt failure and the provider catalog; a real-Postgres CRUD + ciphertext-at-rest test; and a per-request `max_tokens` clamp test.
+**Tests:** Session 7 added 41 tests: crypto round-trip/AAD/tamper/key format tests (10), connections API tests with an in-memory store + recording provider factory (29) covering auth, create/list/get/update/delete, ownership isolation, label conflicts, provider config validation, API-key redaction in `422` responses, key rotation, test success/failure/decrypt failure and the provider catalog; a real-Postgres CRUD + ciphertext-at-rest test; and a per-request `max_tokens` clamp test.
+
+### Usage limits, events and alerts (Session 8)
+
+Every route requires the Better Auth Bearer JWT and only reads/writes the caller's rows. All periods are **UTC** (daily resets at 00:00 UTC; monthly resets on the 1st).
+
+| Method | Path | Behaviour |
+|---|---|---|
+| `GET` | `/api/usage/limits` | Current limits; defaults are unlimited with `alert_threshold: 0.8` and `updated_at: null` when no row exists |
+| `PUT` | `/api/usage/limits` | Full replacement: `monthly_token_limit` (1–1,000,000,000), `daily_generation_limit` / `monthly_generation_limit` (1–100,000), `alert_threshold` (0.05–1.0). `null`/omitted limit = unlimited; omitted `alert_threshold` = 0.8. `{}` resets to defaults. Re-evaluates alerts immediately. |
+| `DELETE` | `/api/usage/limits` | Reset to unlimited/defaults → `204`; usage history and alerts are kept |
+| `GET` | `/api/usage/summary` | Current UTC periods, usage counters, limits, ratios, `alerting`/`blocked` metric lists, `status` (`ok` / `alert` / `blocked`) and current-period alert rows for metrics still alerting |
+| `GET` | `/api/usage/events?limit=20&offset=0` | Newest-first usage events (`limit` 1–100) with `total`, `items`, `limit`, `offset` |
+| `GET` | `/api/usage/alerts?limit=20&unacknowledged_only=false` | Alert history, newest first |
+| `POST` | `/api/usage/alerts/{alert_id}/acknowledge` | Set `acknowledged_at` (idempotent); another user's/missing id → `404` |
+
+**Metrics:** `monthly_tokens` (sum of input+output tokens in the UTC month), `daily_generations` and `monthly_generations` (one per generation request/event in the period, including `pending`, `ok` and `error` events). A generation request that uses a repair retry is still one event; the route records the summed tokens.
+
+**Alert and hard-stop rules (`api/app/usage_logic.py`):** a metric **alerts** when it has a limit and `used / limit >= alert_threshold` (inclusive: 80% exactly alerts at the default 0.8). A metric is **blocked** when it has a limit and `used >= limit` (100% or more). `status` is `blocked` if any metric is blocked, else `alert` if any is alerting, else `ok`. Alerts are stored in `usage_alerts`, at most one row per `(user_id, metric, period)`; the threshold stored on the row is the threshold at first trigger. Raising a limit hides the alert from the summary (it is no longer alerting) but keeps history in `/alerts`; lowering the threshold re-uses the same period row.
+
+**Hard stop before a provider call (`UsageStore.reserve_generation` / `finish_generation`):** the usage layer is the contract Session 9's generation route will call around `generate_game()`:
+
+1. `reserve_generation(...)` takes a transaction-scoped PostgreSQL advisory lock on `hashtextextended(user_id, 0)`, reads the user's limits and current UTC-day/month totals, and raises `UsageLimitExceededError(blocked_metrics)` if any limit is already at 100%. **No provider call may happen when this raises.**
+2. If allowed, it inserts a `pending` usage event in the same transaction (which immediately counts toward generation limits and prevents concurrent requests from overrunning the limit) and creates any crossed alert rows, then commits.
+3. `finish_generation(...)` finalizes that pending event with `status` `ok`/`error`, actual input/output tokens, latency and `estimated` flag, then re-evaluates alerts. A reservation can be finalized once; wrong user/already-finalized raises `UsageReservationError`.
+
+Tokens are metered from actual provider usage after the call, so the **token** limit blocks the next call once recorded usage reaches 100% — the call that crosses the line can overshoot (the monthly ratio may be > 1.0); **generation** limits are exact because the pending reservation increments the count before the provider call. If a process dies mid-call, the pending row stays counted (safer than giving a free pass). Test connection calls in the connections API are not counted as generation events.
+
+**Schema (`0003_usage`):** `usage_limits` (PK `user_id`, three nullable limit columns with positive checks, `alert_threshold` default 0.8, timestamps), `usage_events` (UUID PK, `user_id`, nullable `connection_id` FK → `connections.id` `ON DELETE SET NULL`, `provider`, `model`, `input_tokens`, `output_tokens`, `total_tokens`, `estimated`, `latency_ms`, `status` pending/ok/error, `created_at`; index `(user_id, created_at)`), `usage_alerts` (UUID PK, `user_id`, `metric`, `period` `YYYY-MM-DD`/`YYYY-MM`, `threshold`, `triggered_at`, `acknowledged_at`; unique `(user_id, metric, period)`).
+
+**Tests:** **200 unit tests + 4 Postgres integration tests (204 total)**. Session 8 adds 36 tests: pure limits/period logic (8: UTC day/month boundaries, timezone offsets, ratios, inclusive 80% threshold, 100% blocked, default threshold, error messages), usage API with an in-memory store (26: auth, limits CRUD/replacement/validation/isolation, summary transitions, 80% alert vs 100% block, token overshoot block, monthly generation block, pending/error events, reservation single-use/scoping/clamping, events pagination/isolation, alert lowering/ack/idempotency/scope/history, previous-month exclusion, alert query validation), and 2 real-Postgres tests: full limits/summary/events/alerts/ack/delete flow with previous-month exclusion and alert dedupe, plus 8 concurrent reservations with `daily_generation_limit=1` proving exactly 1 succeeds and 7 are blocked.
 
 ## Checks
 
@@ -198,7 +229,7 @@ bun run typecheck
 bun run build
 ```
 
-`pytest` runs 166 unit tests + 2 Postgres integration tests (skipped unless `RUN_DB_TESTS=1`). To run the integration tests locally:
+`pytest` runs 200 unit tests + 4 Postgres integration tests (skipped unless `RUN_DB_TESTS=1`). To run the integration tests locally:
 
 ```powershell
 docker compose up -d postgres
@@ -225,7 +256,7 @@ bun run auth:smoke
 That additionally calls `GET /api/me` with the minted JWT (expects `200` + same user) and without a token (expects `401`).
 
 CI runs two jobs against Postgres 17 services:
-- **API:** ruff, mypy, `alembic upgrade head`, pytest with `RUN_DB_TESTS=1` (166 unit tests incl. auth edge cases, GameSpec validation, simulator, prompt builder, mock provider, provider contract tests, repair retry, encryption and connections API + 2 Postgres tests = 168).
+- **API:** ruff, mypy, `alembic upgrade head`, pytest with `RUN_DB_TESTS=1` (200 unit tests incl. auth edge cases, GameSpec validation, simulator, prompt builder, mock provider, provider contract tests, repair retry, encryption, connections API, usage limits/events/alerts + 4 Postgres tests = 204).
 - **Web:** `bun install --frozen-lockfile`, lint, typecheck, Drizzle migrate, build, standalone server + `bun run auth:smoke` (incl. Next proxy and JWKS checks).
 - **Secret scan:** gitleaks on full history.
 

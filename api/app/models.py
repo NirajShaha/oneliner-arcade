@@ -2,13 +2,19 @@ from datetime import datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
     DateTime,
+    Float,
+    ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     String,
     UniqueConstraint,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -53,3 +59,135 @@ class Connection(Base):
         onupdate=func.now(),
         nullable=False,
     )
+
+
+class UsageLimit(Base):
+    """Per-user limits; a missing row means unlimited with the default alert threshold."""
+
+    __tablename__ = "usage_limits"
+    __table_args__ = (
+        CheckConstraint(
+            "(monthly_token_limit IS NULL OR monthly_token_limit > 0) AND "
+            "(daily_generation_limit IS NULL OR daily_generation_limit > 0) AND "
+            "(monthly_generation_limit IS NULL OR monthly_generation_limit > 0)",
+            name="ck_usage_limits_positive",
+        ),
+        CheckConstraint(
+            "alert_threshold > 0 AND alert_threshold <= 1.0",
+            name="ck_usage_limits_alert_threshold",
+        ),
+    )
+
+    user_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    monthly_token_limit: Mapped[int | None] = mapped_column(Integer)
+    daily_generation_limit: Mapped[int | None] = mapped_column(Integer)
+    monthly_generation_limit: Mapped[int | None] = mapped_column(Integer)
+    alert_threshold: Mapped[float] = mapped_column(
+        Float,
+        nullable=False,
+        default=0.8,
+        server_default=text("0.8"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+
+class UsageEvent(Base):
+    """One generation attempt (pending while the provider call runs, then ok/error)."""
+
+    __tablename__ = "usage_events"
+    __table_args__ = (
+        CheckConstraint(
+            "input_tokens >= 0 AND output_tokens >= 0 AND total_tokens >= 0",
+            name="ck_usage_events_tokens_non_negative",
+        ),
+        CheckConstraint("latency_ms >= 0", name="ck_usage_events_latency_non_negative"),
+        CheckConstraint("status IN ('pending', 'ok', 'error')", name="ck_usage_events_status"),
+        Index("ix_usage_events_user_created", "user_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    user_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    connection_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("connections.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    model: Mapped[str] = mapped_column(String(128), nullable=False)
+    input_tokens: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    output_tokens: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    total_tokens: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    estimated: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    latency_ms: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    status: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="pending",
+        server_default="pending",
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+
+class UsageAlert(Base):
+    """One alert per user/metric/period (created lazily when usage crosses the threshold)."""
+
+    __tablename__ = "usage_alerts"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "metric",
+            "period",
+            name="uq_usage_alerts_user_metric_period",
+        ),
+        Index("ix_usage_alerts_user_triggered", "user_id", "triggered_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    user_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    metric: Mapped[str] = mapped_column(String(32), nullable=False)
+    period: Mapped[str] = mapped_column(String(16), nullable=False)
+    threshold: Mapped[float] = mapped_column(Float, nullable=False)
+    triggered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
