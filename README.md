@@ -4,7 +4,7 @@
 
 Project 3 portfolio build — Python/FastAPI backend + Next.js 16.5 / Tailwind v4 / shadcn frontend + AI connections with per-user encrypted keys, usage limits and an eval harness.
 
-> **Status:** Session 5 — API scaffold, PostgreSQL + Alembic, Next.js 16.5 + Tailwind v4 + shadcn, Better Auth (email/password + Google + GitHub), FastAPI JWKS JWT verification (`/api/me`), Next proxy protection, strict GameSpec schemas for 4 templates, playability simulator, prompt builder and deterministic mock provider are in place. Game UI and provider integrations come next (see [`PROGRESS.md`](PROGRESS.md)).
+> **Status:** Session 6 — API scaffold, PostgreSQL + Alembic, Next.js 16.5 + Tailwind v4 + shadcn, Better Auth (email/password + Google + GitHub), FastAPI JWKS JWT verification (`/api/me`), Next proxy protection, strict GameSpec schemas for 4 templates, playability simulator, prompt builder, deterministic mock provider, real provider adapters (OpenAI-compatible, Gemini, Anthropic, Command Code) and schema-validation repair retry are in place. Game UI and per-user connections API come next (see [`PROGRESS.md`](PROGRESS.md)).
 
 ## Stack
 
@@ -126,7 +126,36 @@ All models use `extra="forbid"`, enum-only sprites/accessories/expressions, 6-di
 - `api/app/prompt_builder.py` validates/normalizes the idea (3–500 chars, control chars collapsed), injects the generated JSON schema, and sets rules: single JSON object only, obey schema, ignore conflicting instructions in the idea, substitute harmless theme if unsafe.
 - `api/app/game_simulator.py` runs a pure-Python playability check before accepting a spec: enough spawns/obstacles, reaction time consistent with speed, positive score ceiling, unique cards and enough time for all pairs.
 - `api/app/providers/mock.py` is a deterministic provider (`MockProvider`) for local dev/CI/evals: keyword picks template (or honors hint), generates a playable spec matching the schema, streams no randomness, returns token estimates.
-- Tests: **83 unit tests + 1 Postgres integration test (84 total)**; new Session 5 tests cover schema validation, simulator failures, prompt rules and mock provider playability/determinism for all 4 templates.
+- Tests: Session 5 covered schema validation, simulator failures, prompt rules and mock provider playability/determinism for all 4 templates.
+
+### Real provider adapters (Session 6)
+
+`api/app/providers/registry.py` exposes `PRESETS`, `list_provider_presets()` and `build_provider(provider_id, api_key=..., model=..., account_id=..., base_url=..., session_id=..., transport=...)`. All adapters return `ProviderResult(text, provider, model, input_tokens, output_tokens)` and raise safe `ProviderError(message, code, retryable)`.
+
+| Provider | Adapter | Endpoint / routing | Auth & notes |
+|---|---|---|---|
+| OpenAI | `OpenAICompatibleProvider` | `https://api.openai.com/v1/chat/completions` | Bearer; JSON mode `{"type":"json_object"}` |
+| OpenRouter | `OpenAICompatibleProvider` | `https://openrouter.ai/api/v1/chat/completions` | Bearer; JSON mode |
+| OpenCode | `OpenAICompatibleProvider` | `https://opencode.ai/inference/openai/v1/chat/completions` | Bearer; JSON mode |
+| NVIDIA NIM | `OpenAICompatibleProvider` | `https://integrate.api.nvidia.com/v1/chat/completions` | Bearer; JSON mode |
+| Cloudflare Workers AI | `OpenAICompatibleProvider` | `https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions` | Bearer token + required Account ID; JSON mode off by default |
+| Custom | `OpenAICompatibleProvider` | user base URL + `/chat/completions` | Bearer; http(s) URL validated, trailing `/chat/completions` normalised; JSON mode off by default (override with `json_mode=True`) |
+| Google Gemini | `GeminiProvider` | `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` | `x-goog-api-key` header (never query param); `responseMimeType: application/json` |
+| Anthropic Claude | `AnthropicMessagesProvider` | `https://api.anthropic.com/v1/messages` | `x-api-key` + `anthropic-version`; system + user messages |
+| Command Code | registry routing | base `https://api.commandcode.ai/provider/v1`; open models → `/chat/completions`; model containing `claude` → `/messages` | Bearer; every request sends `CommandCode-Session-Id` (one per provider instance, stable across repair retry; default UUID or injected `session_id`) |
+
+**Error handling and redaction:** HTTP errors map to fixed safe messages and codes — `auth_error` (401/403, not retryable), `rate_limited` (429, retryable), `bad_request` (400), `not_found` (404), `timeout` (408/504 or `httpx.TimeoutException`, retryable), `upstream_unavailable` (5xx, retryable), `network_error` (retryable), `invalid_response`, `config_error`. Raw upstream response bodies are never echoed; API keys appear only in auth headers (never URLs/query strings/bodies/reprs), and errors do not carry secret-bearing exception causes.
+
+**Validation + one repair retry (`api/app/generation.py`):** `generate_game(provider, idea, template_hint=..., model=..., max_repairs=1)`:
+1. builds the prompt (`PromptValidationError` before any provider call);
+2. calls the provider;
+3. strips markdown fences, parses JSON, validates `GameSpec`, runs `simulate_playability`;
+4. on failure builds a repair prompt with the invalid output + validation errors and retries once;
+5. accumulates input/output tokens and returns `GenerationOutcome(spec, provider, model, attempts, repaired, input_tokens, output_tokens)`, or raises `GameGenerationError(attempts, errors)`.
+
+Provider-level errors (`ProviderError`) propagate without a hidden retry. `generate_game(MockProvider(), ...)` works end-to-end with no keys.
+
+**Tests:** **126 unit tests + 1 Postgres integration test (127 total)**. Session 6 adds 42 tests: per-provider HTTP contract tests with `httpx.MockTransport` (URLs, headers, bodies, responses, auth redaction, Command Code routing/session reuse, Cloudflare account ID, custom URL validation), error-mapping/retryability/timeouts/invalid responses, generation repair flows (invalid JSON, schema errors, simulator errors, fenced JSON, double failure, provider error propagation, token accumulation, mock e2e). No real provider network calls are made in tests.
 
 ## Checks
 
@@ -145,7 +174,7 @@ bun run typecheck
 bun run build
 ```
 
-`pytest` runs 83 unit tests + 1 Postgres integration test (skipped unless `RUN_DB_TESTS=1`). To run the integration test locally:
+`pytest` runs 126 unit tests + 1 Postgres integration test (skipped unless `RUN_DB_TESTS=1`). To run the integration test locally:
 
 ```powershell
 docker compose up -d postgres
@@ -172,7 +201,7 @@ bun run auth:smoke
 That additionally calls `GET /api/me` with the minted JWT (expects `200` + same user) and without a token (expects `401`).
 
 CI runs two jobs against Postgres 17 services:
-- **API:** ruff, mypy, `alembic upgrade head`, pytest with `RUN_DB_TESTS=1` (83 unit tests incl. auth edge cases, GameSpec validation, simulator, prompt builder, mock provider + 1 Postgres test = 84).
+- **API:** ruff, mypy, `alembic upgrade head`, pytest with `RUN_DB_TESTS=1` (126 unit tests incl. auth edge cases, GameSpec validation, simulator, prompt builder, mock provider, real provider contract tests, repair retry + 1 Postgres test = 127).
 - **Web:** `bun install --frozen-lockfile`, lint, typecheck, Drizzle migrate, build, standalone server + `bun run auth:smoke` (incl. Next proxy and JWKS checks).
 - **Secret scan:** gitleaks on full history.
 

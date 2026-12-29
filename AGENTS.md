@@ -21,8 +21,10 @@ api/                 FastAPI app + tests + migrations + (later) evals
     auth.py          Better Auth JWT/JWKS verifier
     game_spec.py     strict Pydantic GameSpec for 4 templates
     game_simulator.py pure-Python playability checks
-    prompt_builder.py validated idea -> system/user prompt + JSON schema
-    providers/       base Provider protocol + deterministic MockProvider
+    prompt_builder.py validated idea -> system/user prompt + JSON schema + repair prompt
+    generation.py    provider call -> JSON parse -> GameSpec + simulator -> one repair retry
+    providers/       base Provider protocol, MockProvider, common HTTP/error helpers,
+                     openai_compatible.py, gemini.py, anthropic.py, registry.py
   migrations/        Alembic env + versions (public schema)
   tests/             pytest suite
 web/                 Next.js 16.5 + Tailwind v4 + shadcn app
@@ -51,8 +53,8 @@ uv run uvicorn app.main:app --reload
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy app tests
-uv run pytest        # 83 unit tests + 1 skipped Postgres test
-$env:RUN_DB_TESTS = "1"; uv run pytest   # 84 tests incl. real Postgres
+uv run pytest        # 126 unit tests + 1 skipped Postgres test
+$env:RUN_DB_TESTS = "1"; uv run pytest   # 127 tests incl. real Postgres
 
 # Web
 cd ..\web
@@ -83,7 +85,10 @@ $env:FASTAPI_URL = "http://127.0.0.1:8000"; bun run auth:smoke   # also checks F
 - **AI output is untrusted:** Pydantic validation + one repair retry; game specs contain enums/numbers/colors only, no HTML/JS/URLs. `GameSpec` is an `Annotated[Union[4 models], Field(discriminator="template")]` validated through `TypeAdapter`; models use `extra="forbid"`. Check playability with `simulate_playability()` before accepting. Mock provider must stay deterministic and cover all 4 templates (run `pytest tests/test_mock_provider.py`).
 - **API keys encrypted at rest** with AES-256-GCM and per-record nonce; only last 4 chars stored/displayed; rotation allowed.
 - **Usage limits enforced before provider calls**, never only in the browser.
-- **Provider adapter pattern:** one interface, OpenAI-compatible family + Gemini + Anthropic families; mock provider is deterministic for CI.
+- **Provider adapter pattern:** one `Provider` protocol, `build_provider()` registry with presets for openai/gemini/anthropic/openrouter/opencode/command_code/cloudflare/nvidia/custom; OpenAI-compatible family sends JSON mode where preset enables it; Cloudflare needs Account ID (URL-quoted), custom needs validated http(s) base URL, Command Code routes `claude` models to `/messages` and always sends `CommandCode-Session-Id` (same ID per provider instance). Tests must use `httpx.MockTransport` (never live network).
+- **Provider errors:** raise `ProviderError` with fixed safe messages + `code`/`retryable`; never echo upstream response bodies, keys, headers or secret-bearing causes. Keys go only in auth headers, never URLs/bodies/reprs.
+- **Generation:** `generate_game()` wraps `build_game_prompt` -> provider -> parse (strip fences) -> `parse_game_spec` -> `simulate_playability` -> at most one `build_repair_prompt` retry; accumulate tokens; provider errors propagate without hidden retry; invalid final output raises `GameGenerationError`.
+- **Mypy/ruff gotchas:** don't name an async function parameter `timeout` (ruff ASYNC109); pass `timeout_seconds`; test helpers that call `base_payload()` need `GameTemplate`-typed params, not plain `str`.
 - **Schema changes via Alembic**; `auth` schema belongs to Better Auth, `public` schema to FastAPI. Run `alembic upgrade head` from `api/` with `DATABASE_URL` set.
 - **Logging:** structlog emits one JSON object per line; request-scoped `request_id` is bound by `RequestContextMiddleware` and echoed in `X-Request-Id` (incoming value accepted only if `[A-Za-z0-9._-]{1,64}`). `/healthz` = liveness (no DB), `/readyz` = readiness (`SELECT 1`, 503 when DB unavailable).
 - **Workflow:** feature branch → PR → green CI → squash merge → delete branch → pull `main`. Public repo; `main` protected.

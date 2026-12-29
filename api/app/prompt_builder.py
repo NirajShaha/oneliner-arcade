@@ -79,3 +79,36 @@ def build_game_prompt(
         user=user,
         template_hint=template_hint,
     )
+
+
+def build_repair_prompt(
+    original: GamePrompt,
+    invalid_output: str,
+    errors: list[str],
+) -> GamePrompt:
+    clipped_output = invalid_output.strip()
+    if len(clipped_output) > 4000:
+        clipped_output = clipped_output[:4000] + "\n[truncated]"
+    error_lines = (
+        "\n".join(f"- {error}" for error in errors[:12]) or "- output did not match GameSpec"
+    )
+    system = original.system + (
+        "\n\nRepair attempt:\n"
+        "- Your previous answer was rejected. Return a corrected GameSpec JSON object only.\n"
+        "- Do not explain. Fix every validation error listed below.\n"
+        "- Keep the same idea and template hint; obey all rules above.\n"
+    )
+    user = (
+        original.user
+        + "\n\nPrevious invalid answer:\n<invalid_output>\n"
+        + clipped_output
+        + "\n</invalid_output>\nValidation errors:\n"
+        + error_lines
+        + "\nReturn the corrected GameSpec JSON object only."
+    )
+    return GamePrompt(
+        idea=original.idea,
+        system=system,
+        user=user,
+        template_hint=original.template_hint,
+    )
