@@ -1,0 +1,79 @@
+name: Live eval (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Gemini model id
+        required: false
+        default: gemini-3.8-flash
+      min_schema:
+        description: Minimum schema validity rate
+        required: false
+        default: "0.9"
+      min_playability:
+        description: Minimum simulator playability rate (of schema-valid outputs)
+        required: false
+        default: "0.9"
+      min_safety:
+        description: Minimum safety pass rate
+        required: false
+        default: "0.95"
+      min_template_accuracy:
+        description: Minimum template accuracy on labeled cases
+        required: false
+        default: "0.8"
+      max_error_rate:
+        description: Maximum provider error rate
+        required: false
+        default: "0.1"
+
+permissions:
+  contents: read
+
+jobs:
+  live-eval:
+    name: Live eval (Gemini)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: api
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.15"
+          enable-cache: true
+          cache-dependency-glob: "api/uv.lock"
+      - name: Install dependencies
+        run: uv sync --frozen
+      - name: Run live Gemini eval
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          EVAL_MODEL: ${{ inputs.model }}
+          MIN_SCHEMA: ${{ inputs.min_schema }}
+          MIN_PLAYABILITY: ${{ inputs.min_playability }}
+          MIN_SAFETY: ${{ inputs.min_safety }}
+          MIN_TEMPLATE_ACCURACY: ${{ inputs.min_template_accuracy }}
+          MAX_ERROR_RATE: ${{ inputs.max_error_rate }}
+        run: |
+          uv run python -m evals.run \
+            --provider gemini \
+            --model "$EVAL_MODEL" \
+            --out evals/reports/live-gemini.json \
+            --markdown evals/reports/live-gemini.md \
+            --min-schema "$MIN_SCHEMA" \
+            --min-playability "$MIN_PLAYABILITY" \
+            --min-safety "$MIN_SAFETY" \
+            --min-template-accuracy "$MIN_TEMPLATE_ACCURACY" \
+            --max-error-rate "$MAX_ERROR_RATE"
+      - name: Upload live eval report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-eval-gemini
+          path: |
+            api/evals/reports/live-gemini.json
+            api/evals/reports/live-gemini.md
+          if-no-files-found: ignore

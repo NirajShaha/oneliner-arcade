@@ -68,11 +68,17 @@ jobs:
       - name: Format check
         run: uv run ruff format --check .
       - name: Type check
-        run: uv run mypy app tests
+        run: uv run mypy app tests evals
       - name: Run migrations
         run: uv run alembic upgrade head
       - name: Test
         run: uv run pytest
+      - name: Offline eval gate (deterministic mock)
+        run: >-
+          uv run python -m evals.run
+          --provider mock
+          --out /tmp/oneliner-eval.json
+          --markdown /tmp/oneliner-eval.md
 
   web:
     name: Web lint, types, build and auth smoke test

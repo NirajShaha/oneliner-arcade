@@ -39,7 +39,7 @@ class GameGenerationError(Exception):
         self.output_tokens = output_tokens
 
 
-def _strip_code_fences(text: str) -> str:
+def strip_code_fences(text: str) -> str:
     cleaned = text.strip()
     if cleaned.startswith("```"):
         lines = cleaned.splitlines()
@@ -56,7 +56,7 @@ def parse_and_validate_spec(text: str) -> tuple[GameSpec | None, list[str]]:
 
     Returns `(spec, [])` on success or `(None, errors)` on failure.
     """
-    cleaned = _strip_code_fences(text)
+    cleaned = strip_code_fences(text)
     try:
         data: object = json.loads(cleaned)
     except json.JSONDecodeError as exc:
