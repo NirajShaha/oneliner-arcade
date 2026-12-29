@@ -43,7 +43,31 @@ export function AccountView({ user }: { user: AccountUser }) {
   const [tokenError, setTokenError] = useState<string | null>(null);
   const [loadingToken, setLoadingToken] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [checkingApi, setCheckingApi] = useState(false);
+  const [apiResult, setApiResult] = useState<string | null>(null);
   const payload = token ? decodeJwtPayload(token) : null;
+
+  async function checkFastApi() {
+    if (!token) return;
+    setCheckingApi(true);
+    setApiResult(null);
+    try {
+      const response = await fetch("/api/arcade/me", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const text = await response.text();
+      if (!response.ok) {
+        setApiResult(`FastAPI returned HTTP ${response.status}: ${text.slice(0, 200)}`);
+        return;
+      }
+      setApiResult(`FastAPI /api/me ✓ ${text}`);
+      toast.success("FastAPI accepted the Better Auth JWT");
+    } catch (err) {
+      setApiResult(err instanceof Error ? err.message : "Could not reach FastAPI.");
+    } finally {
+      setCheckingApi(false);
+    }
+  }
 
   async function mintToken() {
     setLoadingToken(true);
@@ -174,6 +198,26 @@ export function AccountView({ user }: { user: AccountUser }) {
                     <dd>{String(payload.exp ?? "—")}</dd>
                   </dl>
                 ) : null}
+                <div className="border-t border-border/60 pt-3">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void checkFastApi()}
+                    disabled={checkingApi}
+                  >
+                    {checkingApi ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <ShieldCheck className="size-3.5" />
+                    )}
+                    {checkingApi ? "Calling FastAPI…" : "Verify with FastAPI /api/me"}
+                  </Button>
+                  {apiResult ? (
+                    <pre className="mt-2 max-h-24 overflow-auto rounded-lg border border-border bg-muted/50 p-2.5 font-mono text-[11px] whitespace-pre-wrap break-all text-muted-foreground">
+                      {apiResult}
+                    </pre>
+                  ) : null}
+                </div>
               </>
             )}
             {tokenError ? (

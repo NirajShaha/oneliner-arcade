@@ -6,7 +6,7 @@
 
 - **API:** Python 3.15 (`.python-version`), `uv`, FastAPI, Pydantic v2, `pydantic-settings`, httpx, structlog; SQLAlchemy 2 async + asyncpg + Alembic + PostgreSQL 17 (Docker Compose locally)
 - **Web:** Next.js 16.5 App Router, React 19, Tailwind v4, shadcn/ui (radix-nova style), Lucide, Sonner
-- **Auth:** Better Auth 1.7 in Next.js (email/password + optional Google/GitHub) with its JWT plugin (EdDSA keys + JWKS); Drizzle owns the Postgres `auth` schema; FastAPI verifies JWT via cached JWKS and owns no passwords/sessions
+- **Auth:** Better Auth 1.7 in Next.js (email/password + optional Google/GitHub) with its JWT plugin (EdDSA keys + JWKS); Drizzle owns the Postgres `auth` schema; FastAPI verifies JWT via cached JWKS + issuer/audience/expiry (`app/auth.py`) and owns no passwords/sessions; Next `src/proxy.ts` guards `/account`
 - **AI connections:** per-user provider connections; OpenAI API key for now (no OpenAI ChatGPT partner login); providers: OpenAI, Gemini, Anthropic Claude, OpenRouter, OpenCode, Command Code, Cloudflare Workers AI, NVIDIA NIM, custom OpenAI-compatible
 - **Secrets:** API keys encrypted per user (AES-256-GCM, env master key); write-only after save, masked display, never logged
 - **Usage controls:** token + generation usage records; user-set limits enforced server-side; alerts near limit; hard stop at limit
@@ -46,8 +46,8 @@ uv run uvicorn app.main:app --reload
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy app tests
-uv run pytest
-$env:RUN_DB_TESTS = "1"; uv run pytest   # integration test
+uv run pytest        # 24 unit tests + 1 skipped Postgres test
+$env:RUN_DB_TESTS = "1"; uv run pytest   # 25 tests incl. real Postgres
 
 # Web
 cd ..\web
@@ -59,11 +59,16 @@ bun run dev
 bun run lint
 bun run typecheck
 bun run auth:smoke   # with server running on :3000
+$env:FASTAPI_URL = "http://127.0.0.1:8000"; bun run auth:smoke   # also checks FastAPI /api/me
 ```
 
-**Web env (`web/.env.local`):** `DATABASE_URL` (shared Postgres; `postgresql+asyncpg://` normalised), `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, optional `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET` + `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `API_URL`. OAuth redirects: `http://localhost:3000/api/auth/callback/github` and `.../google`.
+**Web env (`web/.env.local`):** `DATABASE_URL` (shared Postgres; `postgresql+asyncpg://` normalised), `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, optional `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET` + `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `API_URL` (default `http://localhost:8000`; Next rewrite `/api/arcade/:path*` → `${API_URL}/api/:path*`). OAuth redirects: `http://localhost:3000/api/auth/callback/github` and `.../google`.
 
-**Web gotchas:** TypeScript is pinned to 5.9.x because typescript-eslint does not support TS 7 yet (shadcn init pulls TS 7 by default). Better Auth CLI must run without `--adapter/--dialect` so it reads `schemaName: "auth"` and generates `pgSchema("auth")`. Drizzle migration SQL must use `CREATE SCHEMA IF NOT EXISTS "auth"` because Drizzle creates the schema for its own migrations table first.
+**API env (`api/.env`):** `DATABASE_URL`, `BETTER_AUTH_URL` (must match web `BETTER_AUTH_URL`; used as JWT issuer + audience and JWKS base), `BETTER_AUTH_JWKS_CACHE_SECONDS` (300), `BETTER_AUTH_JWKS_TIMEOUT_SECONDS` (5).
+
+**Auth bridge rules:** FastAPI accepts only `Authorization: Bearer <JWT>` with `alg=EdDSA`, verifies signature via `<BETTER_AUTH_URL>/api/auth/jwks`, checks `iss`/`aud` = `BETTER_AUTH_URL`, requires `exp`/`iat`/`sub`, and returns `401` + `WWW-Authenticate: Bearer` on bad tokens or `503` + `Retry-After: 5` when JWKS is unreachable. `/api/me` is canonical; `/me` is a hidden alias. `src/proxy.ts` uses `auth.api.getSession({ headers: request.headers })` and must stay in sync with protected routes (matcher `/account`, `/account/:path*`).
+
+**Web gotchas:** TypeScript is pinned to 5.9.x because typescript-eslint does not support TS 7 yet (shadcn init pulls TS 7 by default). Better Auth CLI must run without `--adapter/--dialect` so it reads `schemaName: "auth"` and generates `pgSchema("auth")`. Drizzle migration SQL must use `CREATE SCHEMA IF NOT EXISTS "auth"` because Drizzle creates the schema for its own migrations table first. Better Auth state-changing requests with cookies need a matching `Origin` header (smoke script sets it). After sign-out `GET /api/auth/get-session` returns JSON `null`.
 
 ## Conventions & rules
 
