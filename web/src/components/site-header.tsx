@@ -34,16 +34,19 @@ export function SiteHeader() {
 
         <nav className="hidden items-center gap-5 text-sm text-muted-foreground lg:flex xl:gap-6">
           <Link className="transition hover:text-foreground" href="/#demo">
-            Live demo
+            Demo
+          </Link>
+          <Link className="transition hover:text-foreground" href="/gallery">
+            Gallery
+          </Link>
+          <Link className="transition hover:text-foreground" href="/daily">
+            Daily
           </Link>
           <Link className="transition hover:text-foreground" href="/#how-it-works">
             How it works
           </Link>
           <Link className="transition hover:text-foreground" href="/#providers">
             Providers
-          </Link>
-          <Link className="transition hover:text-foreground" href="/#daily">
-            Daily drop
           </Link>
           {session ? (
             <Link className="transition hover:text-foreground" href="/dashboard">

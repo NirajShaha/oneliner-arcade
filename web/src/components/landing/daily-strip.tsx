@@ -221,9 +221,17 @@ export function DailyStrip() {
                 </ol>
               ) : null}
 
-              <p className="mt-4 border-t border-border/60 pt-3 font-mono text-[10px] tracking-[0.12em] text-muted-foreground uppercase">
-                One vote per game · ranked by votes
-              </p>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+                <p className="font-mono text-[10px] tracking-[0.12em] text-muted-foreground uppercase">
+                  One vote per game · ranked by votes
+                </p>
+                <Link
+                  href="/daily"
+                  className="inline-flex items-center gap-1 font-mono text-[10px] tracking-[0.12em] text-primary uppercase transition hover:text-foreground"
+                >
+                  Open full board <ArrowRight className="size-3" />
+                </Link>
+              </div>
             </div>
           </div>
         </div>

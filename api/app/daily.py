@@ -21,6 +21,7 @@ from app.deps import get_game_store, get_social_store
 from app.game_spec import GameTemplate
 from app.game_store import GameStore
 from app.games import PublicGameResponse
+from app.models import Game, GameSubmission
 from app.social_store import (
     DailyEntryRecord,
     DailySubmissionConflict,
@@ -75,6 +76,13 @@ class DailySubmissionResponse(BaseModel):
 class VoteToggleResponse(BaseModel):
     theme_date: date
     game_id: UUID
+    voted: bool
+    votes: int
+
+
+class SlugVoteToggleResponse(BaseModel):
+    theme_date: date
+    slug: str
     voted: bool
     votes: int
 
@@ -263,15 +271,8 @@ async def submit_daily_game(
     )
 
 
-@daily_router.post("/{theme_date}/games/{game_id}/vote", response_model=VoteToggleResponse)
-async def toggle_daily_vote(
-    theme_date: date,
-    game_id: UUID,
-    current_user: CurrentUserDep,
-    social_store: SocialStoreDep,
-) -> VoteToggleResponse:
-    today = utc_today()
-    if theme_date != today:
+async def _require_voting_open(theme_date: date, social_store: SocialStore) -> None:
+    if theme_date != utc_today():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Voting is closed for this daily theme.",
@@ -282,7 +283,15 @@ async def toggle_daily_vote(
             status_code=status.HTTP_409_CONFLICT,
             detail="Voting is closed for this daily theme.",
         )
-    pair = await social_store.get_daily_submission(theme_date, game_id)
+
+
+async def _toggle_submitted_vote(
+    *,
+    theme_date: date,
+    pair: tuple[GameSubmission, Game] | None,
+    current_user: CurrentUser,
+    social_store: SocialStore,
+) -> tuple[str, bool, int]:
     if pair is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -301,13 +310,57 @@ async def toggle_daily_vote(
         )
     voted, votes = await social_store.toggle_vote(
         theme_date=theme_date,
-        game_id=game_id,
+        game_id=game.id,
         user_id=current_user.id,
         now=datetime.now(UTC),
+    )
+    return game.slug, voted, votes
+
+
+@daily_router.post("/{theme_date}/games/{game_id}/vote", response_model=VoteToggleResponse)
+async def toggle_daily_vote(
+    theme_date: date,
+    game_id: UUID,
+    current_user: CurrentUserDep,
+    social_store: SocialStoreDep,
+) -> VoteToggleResponse:
+    await _require_voting_open(theme_date, social_store)
+    pair = await social_store.get_daily_submission(theme_date, game_id)
+    _slug, voted, votes = await _toggle_submitted_vote(
+        theme_date=theme_date,
+        pair=pair,
+        current_user=current_user,
+        social_store=social_store,
     )
     return VoteToggleResponse(
         theme_date=theme_date,
         game_id=game_id,
+        voted=voted,
+        votes=votes,
+    )
+
+
+@daily_router.post(
+    "/{theme_date}/games/by-slug/{slug}/vote",
+    response_model=SlugVoteToggleResponse,
+)
+async def toggle_daily_vote_by_slug(
+    theme_date: date,
+    slug: str,
+    current_user: CurrentUserDep,
+    social_store: SocialStoreDep,
+) -> SlugVoteToggleResponse:
+    await _require_voting_open(theme_date, social_store)
+    pair = await social_store.get_daily_submission_by_slug(theme_date, slug)
+    game_slug, voted, votes = await _toggle_submitted_vote(
+        theme_date=theme_date,
+        pair=pair,
+        current_user=current_user,
+        social_store=social_store,
+    )
+    return SlugVoteToggleResponse(
+        theme_date=theme_date,
+        slug=game_slug,
         voted=voted,
         votes=votes,
     )
