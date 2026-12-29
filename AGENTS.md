@@ -18,6 +18,11 @@
 ```text
 api/                 FastAPI app + tests + migrations + (later) evals
   app/               application code (config, db, logging, middleware, routes)
+    auth.py          Better Auth JWT/JWKS verifier
+    game_spec.py     strict Pydantic GameSpec for 4 templates
+    game_simulator.py pure-Python playability checks
+    prompt_builder.py validated idea -> system/user prompt + JSON schema
+    providers/       base Provider protocol + deterministic MockProvider
   migrations/        Alembic env + versions (public schema)
   tests/             pytest suite
 web/                 Next.js 16.5 + Tailwind v4 + shadcn app
@@ -46,8 +51,8 @@ uv run uvicorn app.main:app --reload
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy app tests
-uv run pytest        # 24 unit tests + 1 skipped Postgres test
-$env:RUN_DB_TESTS = "1"; uv run pytest   # 25 tests incl. real Postgres
+uv run pytest        # 83 unit tests + 1 skipped Postgres test
+$env:RUN_DB_TESTS = "1"; uv run pytest   # 84 tests incl. real Postgres
 
 # Web
 cd ..\web
@@ -75,7 +80,7 @@ $env:FASTAPI_URL = "http://127.0.0.1:8000"; bun run auth:smoke   # also checks F
 - **Never commit secrets** (`.env`, provider keys, tokens). `.env.example` only.
 - **Never log or return provider keys**; tests must prove headers/bodies/DB/logs do not contain them.
 - **Auth boundary:** Better Auth owns users/sessions; FastAPI trusts only verified JWT (`sub` = user id).
-- **AI output is untrusted:** Pydantic validation + one repair retry; game specs contain enums/numbers/colors only, no HTML/JS/URLs.
+- **AI output is untrusted:** Pydantic validation + one repair retry; game specs contain enums/numbers/colors only, no HTML/JS/URLs. `GameSpec` is an `Annotated[Union[4 models], Field(discriminator="template")]` validated through `TypeAdapter`; models use `extra="forbid"`. Check playability with `simulate_playability()` before accepting. Mock provider must stay deterministic and cover all 4 templates (run `pytest tests/test_mock_provider.py`).
 - **API keys encrypted at rest** with AES-256-GCM and per-record nonce; only last 4 chars stored/displayed; rotation allowed.
 - **Usage limits enforced before provider calls**, never only in the browser.
 - **Provider adapter pattern:** one interface, OpenAI-compatible family + Gemini + Anthropic families; mock provider is deterministic for CI.
