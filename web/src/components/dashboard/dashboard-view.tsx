@@ -611,7 +611,7 @@ export function DashboardView({
                                 {game.parent_slug ? (
                                   <Link
                                     href={`/g/${game.parent_slug}`}
-                                    className="text-primary underline-offset-4 hover:underline"
+                                    className="text-primary underline underline-offset-4"
                                   >
                                     {game.derivation === "remix"
                                       ? "Remixed from parent"

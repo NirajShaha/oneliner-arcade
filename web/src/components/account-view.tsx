@@ -166,7 +166,11 @@ export function AccountView({ user }: { user: AccountUser }) {
             </CardTitle>
             <CardDescription>
               Minted by Better Auth&apos;s JWT plugin. FastAPI verifies it against{" "}
-              <Link className="text-primary hover:underline" href="/api/auth/jwks" target="_blank">
+              <Link
+                className="text-primary underline underline-offset-2"
+                href="/api/auth/jwks"
+                target="_blank"
+              >
                 /api/auth/jwks
               </Link>
               .
@@ -193,7 +197,10 @@ export function AccountView({ user }: { user: AccountUser }) {
                     Clear
                   </Button>
                 </div>
-                <pre className="max-h-28 overflow-auto rounded-lg border border-border bg-muted/50 p-3 font-mono text-[11px] leading-relaxed break-all whitespace-pre-wrap text-muted-foreground">
+                <pre
+                  tabIndex={0}
+                  className="max-h-28 overflow-auto rounded-lg border border-border bg-muted/50 p-3 font-mono text-[11px] leading-relaxed break-all whitespace-pre-wrap text-muted-foreground"
+                >
                   {token}
                 </pre>
                 {payload ? (
@@ -223,7 +230,10 @@ export function AccountView({ user }: { user: AccountUser }) {
                     {checkingApi ? "Calling FastAPI…" : "Verify with FastAPI /api/me"}
                   </Button>
                   {apiResult ? (
-                    <pre className="mt-2 max-h-24 overflow-auto rounded-lg border border-border bg-muted/50 p-2.5 font-mono text-[11px] whitespace-pre-wrap break-all text-muted-foreground">
+                    <pre
+                      tabIndex={0}
+                      className="mt-2 max-h-24 overflow-auto rounded-lg border border-border bg-muted/50 p-2.5 font-mono text-[11px] whitespace-pre-wrap break-all text-muted-foreground"
+                    >
                       {apiResult}
                     </pre>
                   ) : null}

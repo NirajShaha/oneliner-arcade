@@ -180,7 +180,10 @@ export default function HomePage() {
 
               <div className="relative mt-6 grid gap-4 md:grid-cols-[1.1fr_0.9fr]">
                 <div className="min-w-0">
-                  <pre className="overflow-x-auto rounded-2xl border border-border/80 bg-[#08080b] p-4 font-mono text-[11px] leading-relaxed text-muted-foreground">
+                  <pre
+                    tabIndex={0}
+                    className="overflow-x-auto rounded-2xl border border-border/80 bg-[#08080b] p-4 font-mono text-[11px] leading-relaxed text-muted-foreground"
+                  >
                     <code>{`{
   "template": "catcher",
   "title": "Samosas in the Sky",
@@ -381,7 +384,7 @@ export default function HomePage() {
                 href="https://github.com/NirajShaha/oneliner-arcade/blob/main/api/evals/reports/baseline-offline-mock.md"
                 target="_blank"
                 rel="noreferrer"
-                className="mt-4 inline-flex items-center gap-1.5 font-mono text-[10px] tracking-[0.12em] text-primary uppercase underline-offset-4 hover:underline"
+                className="mt-4 inline-flex items-center gap-1.5 font-mono text-[10px] tracking-[0.12em] text-primary uppercase underline underline-offset-4"
               >
                 Read the baseline report <ArrowUpRight className="size-3.5" />
               </a>

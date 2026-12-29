@@ -60,7 +60,7 @@ interface UsageProgressProps {
 export function UsageProgress({ summary, loading = false, className }: UsageProgressProps) {
   if (loading && !summary) {
     return (
-      <div className={cn("space-y-4", className)} aria-label="Loading usage">
+      <div className={cn("space-y-4", className)} role="status" aria-label="Loading usage">
         <div className="h-5 w-40 animate-pulse rounded bg-muted" />
         {[0, 1, 2].map((item) => (
           <div key={item} className="space-y-2">

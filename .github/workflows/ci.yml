@@ -139,3 +139,87 @@ jobs:
       - name: Show web server logs on failure
         if: failure()
         run: tail -n 80 /tmp/oneliner-web.log || true
+
+  e2e:
+    name: E2E Playwright, accessibility and security headers
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    env:
+      DATABASE_URL: postgresql://arcade:arcade@localhost:5432/arcade
+      BETTER_AUTH_SECRET: ci-only-better-auth-secret-not-for-production-0123456789
+      BETTER_AUTH_URL: http://127.0.0.1:3000
+      API_URL: http://127.0.0.1:8000
+      E2E_EXTERNAL_SERVERS: "1"
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: arcade
+          POSTGRES_PASSWORD: arcade
+          POSTGRES_DB: arcade
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U arcade -d arcade"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.15"
+          enable-cache: true
+          cache-dependency-glob: "api/uv.lock"
+      - name: Install API dependencies
+        working-directory: api
+        run: uv sync --frozen
+      - name: Run API migrations
+        working-directory: api
+        env:
+          DATABASE_URL: postgresql+asyncpg://arcade:arcade@localhost:5432/arcade
+        run: uv run alembic upgrade head
+      - name: Install web dependencies
+        run: bun install --frozen-lockfile
+      - name: Install Playwright Chromium
+        run: bunx playwright install --with-deps chromium
+      - name: Apply auth migrations
+        run: bun run db:migrate
+      - name: Build web
+        run: bun run build
+      - name: Run Playwright E2E, accessibility and security headers
+        run: |
+          set -euo pipefail
+          DATABASE_URL="postgresql+asyncpg://arcade:arcade@localhost:5432/arcade" uv --directory ../api run uvicorn tests.mock_app:app --host 127.0.0.1 --port 8000 > /tmp/oneliner-e2e-api.log 2>&1 &
+          API_PID=$!
+          node scripts/start-e2e-web.mjs > /tmp/oneliner-e2e-web.log 2>&1 &
+          WEB_PID=$!
+          cleanup() { kill "$API_PID" "$WEB_PID" 2>/dev/null || true; }
+          show_logs() {
+            echo "--- API log ---"; tail -n 80 /tmp/oneliner-e2e-api.log || true
+            echo "--- Web log ---"; tail -n 80 /tmp/oneliner-e2e-web.log || true
+          }
+          trap cleanup EXIT
+          trap show_logs ERR
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/healthz > /dev/null 2>&1 && curl -fsS http://127.0.0.1:3000/gallery > /dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/healthz > /dev/null
+          curl -fsS http://127.0.0.1:3000/gallery > /dev/null
+          bun run e2e
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: web/playwright-report
+          retention-days: 7

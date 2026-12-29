@@ -816,6 +816,7 @@ function PlayableGame({
           </span>
           {hud.maxLives > 0 ? (
             <span
+              role="img"
               className="flex items-center gap-1 rounded-full border bg-[#08080b]/70 px-2.5 py-1 backdrop-blur-sm"
               aria-label={`${hud.lives} lives`}
               style={{ borderColor: withAlpha(palette.danger, 0.35) }}
@@ -834,6 +835,7 @@ function PlayableGame({
             </span>
           ) : (
             <span
+              role="img"
               className="rounded-full border bg-[#08080b]/70 px-2.5 py-1 backdrop-blur-sm"
               aria-label={`${hud.pairsMatched} of ${hud.pairsTotal} pairs matched`}
               style={{

@@ -285,6 +285,33 @@ describe("PlayStudio loading and empty state", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  test("traps keyboard focus inside the connections dialog and restores it on close", async () => {
+    installFetch((request) => {
+      if (request.url === "/api/arcade/providers") return json(PROVIDERS);
+      if (request.url === "/api/arcade/connections") return json([]);
+      return json(makeUsage());
+    });
+    render(<PlayStudio userName="Asha" getToken={getToken} />);
+    await screen.findByText(/No AI connection yet/);
+    const trigger = screen.getByRole("button", { name: "AI connections" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog");
+    const closeButton = within(dialog).getByLabelText("Close AI connections");
+    expect(document.activeElement).toBe(closeButton);
+
+    fireEvent.keyDown(window, { key: "Tab", shiftKey: true });
+    const saveButton = within(dialog).getByRole("button", { name: "Save connection" });
+    expect(document.activeElement).toBe(saveButton);
+
+    fireEvent.keyDown(window, { key: "Tab" });
+    expect(document.activeElement).toBe(closeButton);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
   test("shows a load error and recovers with Retry", async () => {
     let fail = true;
     installFetch((request) => {

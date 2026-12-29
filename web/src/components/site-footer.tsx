@@ -7,7 +7,10 @@ export function SiteFooter() {
         <p className="font-mono uppercase tracking-[0.18em]">
           OneLine Arcade · Project 03 · $0 local build
         </p>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <nav
+          aria-label="Footer"
+          className="flex flex-wrap items-center gap-x-4 gap-y-2"
+        >
           <Link className="transition hover:text-foreground" href="/gallery">
             Gallery
           </Link>
@@ -21,7 +24,7 @@ export function SiteFooter() {
             Create account
           </Link>
           <span className="font-mono">Type it. Play it. Share it.</span>
-        </div>
+        </nav>
       </div>
     </footer>
   );
