@@ -410,7 +410,7 @@ export function DailyView({
               click again to remove it.{" "}
               <Link
                 href="/gallery"
-                className="text-primary underline-offset-4 hover:underline"
+                className="text-primary underline underline-offset-4"
               >
                 Browse every public cabinet
               </Link>

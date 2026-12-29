@@ -32,7 +32,10 @@ export function SiteHeader() {
           </span>
         </Link>
 
-        <nav className="hidden items-center gap-5 text-sm text-muted-foreground lg:flex xl:gap-6">
+        <nav
+          aria-label="Primary"
+          className="hidden items-center gap-5 text-sm text-muted-foreground lg:flex xl:gap-6"
+        >
           <Link className="transition hover:text-foreground" href="/#demo">
             Demo
           </Link>

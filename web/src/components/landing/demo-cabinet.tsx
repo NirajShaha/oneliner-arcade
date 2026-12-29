@@ -189,6 +189,25 @@ export function DemoCabinet({ preset }: { preset: DemoPreset }) {
     let frame = 0;
     let last = 0;
     let disposed = false;
+    let onScreen = true;
+    let tabVisible = !document.hidden;
+    let lastPublish = 0;
+    const playfield = playfieldRef.current;
+    const observer =
+      typeof IntersectionObserver !== "undefined" && playfield
+        ? new IntersectionObserver(
+            (entries) => {
+              onScreen = entries[0]?.isIntersecting ?? true;
+            },
+            { rootMargin: "80px" },
+          )
+        : null;
+    if (observer && playfield) observer.observe(playfield);
+    const onVisibilityChange = () => {
+      tabVisible = !document.hidden;
+      last = 0;
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     const spawn = (): FallItem => {
       const roll = Math.random();
@@ -215,12 +234,17 @@ export function DemoCabinet({ preset }: { preset: DemoPreset }) {
       pointerTargetRef.current = null;
       engineRef.current = prefersReduced ? makeStaticEngine() : makeFreshEngine();
       last = 0;
+      lastPublish = 0;
       publish();
     };
 
     const frameStep = (timestamp: number) => {
       if (disposed) return;
       frame = window.requestAnimationFrame(frameStep);
+      if (!onScreen || !tabVisible) {
+        last = 0;
+        return;
+      }
       if (last === 0) {
         last = timestamp;
         return;
@@ -241,7 +265,10 @@ export function DemoCabinet({ preset }: { preset: DemoPreset }) {
           },
           spawn,
         );
-        publish();
+        if (timestamp - lastPublish >= 33) {
+          lastPublish = timestamp;
+          publish();
+        }
       } else if (engine.phase === "over") {
         engine.overSince += dt;
         if (auto && engine.overSince >= 1.8) {
@@ -258,6 +285,8 @@ export function DemoCabinet({ preset }: { preset: DemoPreset }) {
       disposed = true;
       window.cancelAnimationFrame(frame);
       media.removeEventListener("change", resetForMotion);
+      observer?.disconnect();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [preset]);
 

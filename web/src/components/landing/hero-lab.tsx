@@ -160,7 +160,7 @@ export function HeroLab() {
           <p className="mt-3 text-xs text-muted-foreground">
             The cabinet previews a sample prompt. Your own prompt runs in the studio with your
             key.{" "}
-            <Link href="/login" className="text-primary underline-offset-4 hover:underline">
+            <Link href="/login" className="text-primary underline underline-offset-4">
               Already have an account? Sign in
             </Link>
           </p>

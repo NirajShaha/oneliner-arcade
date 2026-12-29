@@ -19,6 +19,9 @@ node_modules/
 .next/
 out/
 .turbo/
+playwright-report/
+test-results/
+blob-report/
 
 # Local data
 .data/

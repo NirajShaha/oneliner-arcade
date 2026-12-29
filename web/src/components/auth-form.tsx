@@ -277,14 +277,20 @@ export function AuthForm({ mode, providers, nextPath = "/account" }: AuthFormPro
           {isRegister ? (
             <>
               Already have an account?{" "}
-              <Link href="/login" className="font-medium text-primary underline-offset-4 hover:underline">
+              <Link
+                href="/login"
+                className="font-medium text-primary underline underline-offset-4"
+              >
                 Sign in
               </Link>
             </>
           ) : (
             <>
               New to the arcade?{" "}
-              <Link href="/register" className="font-medium text-primary underline-offset-4 hover:underline">
+              <Link
+                href="/register"
+                className="font-medium text-primary underline underline-offset-4"
+              >
                 Create an account
               </Link>
             </>

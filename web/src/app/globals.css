@@ -105,6 +105,12 @@
     background: #d4ff3f;
     color: #08080b;
   }
+  a:focus-visible,
+  summary:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
 }
 
 .font-display {

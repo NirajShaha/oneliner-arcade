@@ -272,7 +272,7 @@ export function ShareGameView({
                   {game.derivation === "remix" ? "Remixed from " : "Tweaked from "}
                   <Link
                     href={`/g/${game.parent_slug}`}
-                    className="text-primary underline-offset-4 hover:underline"
+                    className="text-primary underline underline-offset-4"
                   >
                     the original cabinet
                   </Link>
