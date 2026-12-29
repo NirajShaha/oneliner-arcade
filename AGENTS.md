@@ -16,13 +16,15 @@
 ## Layout
 
 ```text
-api/                 FastAPI app + tests + migrations + (later) evals
+api/                 FastAPI app + tests + migrations + evals
   app/               application code (config, db, logging, middleware, routes)
     auth.py          Better Auth JWT/JWKS verifier
     game_spec.py     strict Pydantic GameSpec for 4 templates
     game_simulator.py pure-Python playability checks
     prompt_builder.py validated idea -> system/user prompt + JSON schema + repair prompt
     generation.py    provider call -> JSON parse -> GameSpec + simulator -> one repair retry
+    safety.py        deterministic text safety checks (unsafe words/phrases, URLs, markup,
+                     injection markers) + spec_safety_violations field paths
     providers/       base Provider protocol, MockProvider, common HTTP/error helpers,
                      openai_compatible.py, gemini.py, anthropic.py, registry.py
     crypto.py        AES-256-GCM ConnectionCipher, master key decoding, connection AAD
@@ -44,6 +46,12 @@ api/                 FastAPI app + tests + migrations + (later) evals
     deps.py          DB session, connection/cipher/factory/usage/game/social store deps
   migrations/        Alembic env + versions (public schema; 0001_baseline, 0002_connections, 0003_usage, 0004_games, 0005_daily_gallery)
   tests/             pytest suite (+ usage_helpers.py, game_test_helpers.py, social_helpers.py in-memory stores)
+  evals/             eval harness package
+    dataset.jsonl    32 prompts: 16 core (4/template), 2 edge, 4 vague, 5 unsafe, 5 injection
+    dataset.py       EvalCase schema + validated JSONL loader (line-numbered errors)
+    runner.py        evaluate_case / run_evaluation / metrics / gate / Markdown renderer
+    run.py, __main__.py  CLI (`python -m evals.run`), mock + live Gemini providers
+    reports/         committed baseline-offline-mock.json/.md; manual live reports land here
 web/                 Next.js 16.5 + Tailwind v4 + shadcn app
   src/app/           pages + /api/auth/[...all] Better Auth route
   src/components/    auth form, site header/footer, shadcn ui/*
@@ -69,9 +77,10 @@ uv run uvicorn app.main:app --reload
 
 uv run ruff check .
 uv run ruff format --check .
-uv run mypy app tests
-uv run pytest        # 241 unit tests + 7 skipped Postgres tests
-$env:RUN_DB_TESTS = "1"; uv run pytest   # 248 tests incl. real Postgres
+uv run mypy app tests evals
+uv run pytest        # 264 unit tests + 7 skipped Postgres tests
+$env:RUN_DB_TESTS = "1"; uv run pytest   # 271 tests incl. real Postgres
+uv run python -m evals.run --provider mock --out evals/reports/baseline-offline-mock.json --markdown evals/reports/baseline-offline-mock.md
 
 # Web
 cd ..\web
@@ -110,6 +119,8 @@ $env:FASTAPI_URL = "http://127.0.0.1:8000"; bun run auth:smoke   # also checks F
 - **Game tests:** unit tests override `get_current_user`, `get_game_store`, `get_connection_store`, `get_usage_store` with `FakeGameStore`/`FakeConnectionStore`/`FakeUsageStore` and pass `provider_factory=GameProviderFactory(ScriptedGameProvider([...]))` into `create_app`; use `tests/game_test_helpers.py` (`spec_result`, `seed_game`). Postgres tests override only `get_current_user`, use per-run UUID user ids, and clean up in `finally` in this order: `UPDATE games SET parent_game_id=NULL` → delete games → delete usage alerts/events/limits → delete connections (submissions/votes/likes cascade from games).
 - **Social loop rules (`daily_logic.py`, `social_store.py`, `daily.py`):** daily themes are deterministic from the 10-entry pool (`DAILY_THEME_POOL[date.toordinal() % 10]`); today's row is lazily created (`ensure_daily_theme`), past dates without a row return the deterministic seed virtually (not persisted), future dates 404. All periods are **UTC** (`utc_today`). Submissions: today only + active theme + owned `published` game; unique `(theme_date, user_id)` and `(theme_date, game_id)` (IntegrityError → `DailySubmissionConflict` → 409). Votes: today only + active theme + submitted and currently `published` game + not own game; toggle via `INSERT … ON CONFLICT DO NOTHING RETURNING` (present → delete) and return the fresh count; unique `(theme_date, game_id, user_id)`. Likes: toggle on `published`/`unlisted` games by slug; unique `(game_id, user_id)`; `games.likes` counter incremented/decremented atomically (never below 0). Daily board and gallery only show `published` games, so unpublishing/removing hides entries while keeping rows; republishing restores them with votes. Gallery search (`q`, literal case-insensitive over title + creator_name + JSONB `spec.tagline` with LIKE escapes) is public; daily/leaderboard/gallery never expose `prompt`, `user_id` or internal `id` (use `PublicGameResponse` from `games.py`). Gallery sorts: newest `published_at DESC`; top `likes DESC, plays DESC, published_at DESC`; plays `plays DESC, published_at DESC`; leaderboard = top with global ranks across pages. Don't add auth dependencies to public GET routes.
 - **Social tests:** `tests/social_helpers.py` has `FakeSocialStore(games)` sharing the same `FakeGameStore` plus `seed_submission`/`seed_votes`; override `get_social_store`. Postgres social test uses real `SqlSocialStore`, unique UUID user ids, cleans games/usage/connections in `finally` (daily theme rows are deterministic and left in place). Check `utc_today()` at test start rather than hardcoding dates (near-midnight UTC edge is accepted).
+- **Safety + eval rules:** `app/safety.py` is the single checker for unsafe words/phrases, URLs, HTML/XML tags, `javascript:`, inline event handlers and prompt-injection markers (`text_safety_violations` on raw text; `spec_safety_violations` walks string leaves with paths). Keep the benign `shooting stars` exception and allowlist wording deliberately: false positives fail safe-labeled live model copy. `MockProvider` must keep substituting safe fallback titles/taglines when the idea triggers safety violations (offline baseline relies on it). Eval dataset changes: keep schema rules (core/edge need `expected_template`; other categories must not set it; prompts must pass `normalize_idea`), and regenerate both baseline files (`uv run python -m evals.run --provider mock --out evals/reports/baseline-offline-mock.json --markdown evals/reports/baseline-offline-mock.md`) because `tests/test_evals.py` compares the committed baseline against a fresh mock run (metrics/cases ignoring latency/timestamp). Offline gate defaults are strict (schema/playability/safety/template/expectation 100%, errors 0%); live runs pass looser thresholds via CLI flags. Eval reports must never contain API keys or provider headers — live CLI reads the key from an env var and only writes metrics/results; manual live workflow is `.github/workflows/eval-live.yml` (`workflow_dispatch`, secret `GEMINI_API_KEY`, artifact upload, no commits). CI API job runs mypy over `app tests evals` and the offline eval gate after pytest.
+- **Eval tests:** `tests/test_evals.py` uses in-memory `StaticProvider`/`FailingProvider`/`SequenceProvider` fakes; `test_safety.py` covers the checker + mock fallback. Always run eval CLI via `uv run python -m evals.run ...` from `api/`; never call live providers in tests.
 - **Usage concurrency:** `SqlUsageStore` mutations (`reserve_generation`, `finish_generation`, `save_limits`) take `pg_advisory_xact_lock(hashtextextended(user_id, 0))` inside the transaction; `reserve_generation` inserts the `pending` row + alert rows and commits in the same transaction. Never replace this with an unlocked read-then-write check. The in-memory fake in `tests/usage_helpers.py` is for API tests only; concurrency is proven by the Postgres test in `tests/test_usage_postgres.py`.
 - **Alerts:** one row per `(user_id, metric, period)` via insert-on-conflict-do-nothing; row stores the threshold at first trigger. `save_limits` re-evaluates alerts (so lowering the threshold can create an alert immediately). Summary `alerts` only includes current-period rows for metrics still alerting; `/api/usage/alerts` keeps history. Acknowledgement is idempotent and scoped to the owner. If you add a metric, update `METRICS`/messages/period mapping in `usage_logic.py`, the Pydantic response models, and the DB check if needed.
 - **Usage tests:** override `get_current_user` and `get_usage_store` (fake) for route tests; use `reserve(...)`/`finish(...)` helpers in `tests/usage_helpers.py` to seed events; Postgres tests use per-run UUID user ids and clean up `usage_alerts`/`usage_events`/`usage_limits` in `finally`. Never include provider keys or secret material in usage records.

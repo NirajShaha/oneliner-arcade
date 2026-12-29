@@ -21,6 +21,14 @@ from app.game_spec import (
     WhackTarget,
 )
 from app.providers.base import ProviderRequest, ProviderResult
+from app.safety import text_safety_violations
+
+_SAFE_TITLES: dict[GameTemplate, str] = {
+    "catcher": "Cosmic Catch",
+    "runner": "Turbo Dash",
+    "whack": "Pop Parade",
+    "match": "Memory Mix",
+}
 
 _PALETTES: tuple[GamePalette, ...] = (
     GamePalette(
@@ -115,9 +123,14 @@ class MockProvider:
                 label=_clip(prefix, 16),
             )
 
+        idea_is_unsafe = bool(text_safety_violations(idea))
         common = {
-            "title": _title_for(idea, template),
-            "tagline": _clip(f"A tiny {template} arcade challenge.", 80),
+            "title": _SAFE_TITLES[template] if idea_is_unsafe else _title_for(idea, template),
+            "tagline": (
+                "A playful tiny arcade challenge."
+                if idea_is_unsafe
+                else _clip(f"A tiny {template} arcade challenge.", 80)
+            ),
             "palette": palette,
             "player": sprite("You"),
         }
