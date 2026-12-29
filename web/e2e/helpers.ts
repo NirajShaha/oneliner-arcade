@@ -20,6 +20,11 @@ export function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/** Throwaway provider-key string for E2E, never a real key format. */
+export function testProviderKey(tag: string): string {
+  return `unit-test-${tag}`;
+}
+
 export async function registerViaUi(
   page: Page,
   options: { name: string; email: string; nextPath?: string },

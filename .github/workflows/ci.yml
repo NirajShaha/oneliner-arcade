@@ -182,6 +182,8 @@ jobs:
         run: uv sync --frozen
       - name: Run API migrations
         working-directory: api
+        env:
+          DATABASE_URL: postgresql+asyncpg://arcade:arcade@localhost:5432/arcade
         run: uv run alembic upgrade head
       - name: Install web dependencies
         run: bun install --frozen-lockfile

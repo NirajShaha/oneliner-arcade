@@ -8,6 +8,7 @@ import {
   monitorBrowserIssues,
   publishViaUi,
   registerViaUi,
+  testProviderKey,
   uniqueEmail,
   uniqueToken,
 } from "./helpers";
@@ -23,9 +24,10 @@ test("full two-player arcade loop works with the mock provider", async ({ page }
     nextPath: "/play",
   });
   await expect(page.getByLabel("Game prompt")).toBeVisible();
+  const ashaKey = testProviderKey("asha-1234");
   await addConnectionViaUi(page, {
     label: "Asha E2E key",
-    apiKey: "sk-e2e-asha-12345678",
+    apiKey: ashaKey,
     test: true,
   });
 
@@ -126,9 +128,10 @@ test("full two-player arcade loop works with the mock provider", async ({ page }
     nextPath: "/play",
   });
   await expect(page.getByLabel("Game prompt")).toBeVisible();
+  const raviKey = testProviderKey("ravi-5678");
   await addConnectionViaUi(page, {
     label: "Ravi E2E key",
-    apiKey: "sk-e2e-ravi-87654321",
+    apiKey: raviKey,
   });
   const promptB = `Runner ${token} rickshaw`;
   const { title: titleB, slug: slugB } = await generateViaUi(page, {
