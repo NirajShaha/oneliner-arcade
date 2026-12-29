@@ -2,7 +2,12 @@ from typing import Literal
 
 import httpx
 
-from app.providers.base import ProviderError, ProviderRequest, ProviderResult
+from app.providers.base import (
+    ProviderError,
+    ProviderRequest,
+    ProviderResult,
+    effective_max_tokens,
+)
 from app.providers.common import as_token_count, post_json
 
 
@@ -59,7 +64,7 @@ class AnthropicMessagesProvider:
             headers["x-api-key"] = self._api_key
         payload: dict[str, object] = {
             "model": model,
-            "max_tokens": self._max_tokens,
+            "max_tokens": effective_max_tokens(self._max_tokens, request.max_tokens),
             "temperature": self._temperature,
             "system": request.prompt.system,
             "messages": [{"role": "user", "content": request.prompt.user}],

@@ -2,7 +2,12 @@ from urllib.parse import quote
 
 import httpx
 
-from app.providers.base import ProviderError, ProviderRequest, ProviderResult
+from app.providers.base import (
+    ProviderError,
+    ProviderRequest,
+    ProviderResult,
+    effective_max_tokens,
+)
 from app.providers.common import as_token_count, post_json
 
 
@@ -44,7 +49,9 @@ class GeminiProvider:
             "contents": [{"role": "user", "parts": [{"text": request.prompt.user}]}],
             "generationConfig": {
                 "temperature": self._temperature,
-                "maxOutputTokens": self._max_output_tokens,
+                "maxOutputTokens": effective_max_tokens(
+                    self._max_output_tokens, request.max_tokens
+                ),
                 "responseMimeType": "application/json",
             },
         }

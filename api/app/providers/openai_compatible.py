@@ -1,6 +1,11 @@
 import httpx
 
-from app.providers.base import ProviderError, ProviderRequest, ProviderResult
+from app.providers.base import (
+    ProviderError,
+    ProviderRequest,
+    ProviderResult,
+    effective_max_tokens,
+)
 from app.providers.common import as_token_count, post_json
 
 
@@ -61,7 +66,7 @@ class OpenAICompatibleProvider:
                 {"role": "user", "content": request.prompt.user},
             ],
             "temperature": self._temperature,
-            "max_tokens": self._max_tokens,
+            "max_tokens": effective_max_tokens(self._max_tokens, request.max_tokens),
         }
         if self._json_mode:
             payload["response_format"] = {"type": "json_object"}

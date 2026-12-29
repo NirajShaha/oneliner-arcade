@@ -111,6 +111,32 @@ async def test_openai_compatible_accepts_content_parts_and_request_model() -> No
 
 
 @pytest.mark.asyncio
+async def test_per_request_max_tokens_overrides_default_and_clamps() -> None:
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "OK"}}]},
+        )
+
+    provider = OpenAICompatibleProvider(
+        name="openai",
+        base_url="https://api.openai.com/v1",
+        api_key="sk-test-secret-key",
+        default_model="gpt-test",
+        transport=httpx.MockTransport(handler),
+    )
+
+    await provider.generate(ProviderRequest(prompt=sample_prompt(), max_tokens=16))
+    assert request_json(captured[-1])["max_tokens"] == 16
+
+    await provider.generate(ProviderRequest(prompt=sample_prompt(), max_tokens=999_999))
+    assert request_json(captured[-1])["max_tokens"] == 8192
+
+
+@pytest.mark.asyncio
 async def test_provider_requires_model() -> None:
     provider = OpenAICompatibleProvider(
         name="openai",

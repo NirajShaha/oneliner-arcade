@@ -25,7 +25,12 @@ api/                 FastAPI app + tests + migrations + (later) evals
     generation.py    provider call -> JSON parse -> GameSpec + simulator -> one repair retry
     providers/       base Provider protocol, MockProvider, common HTTP/error helpers,
                      openai_compatible.py, gemini.py, anthropic.py, registry.py
-  migrations/        Alembic env + versions (public schema)
+    crypto.py        AES-256-GCM ConnectionCipher, master key decoding, connection AAD
+    models.py        SQLAlchemy Connection model (public.connections)
+    connection_store.py  ConnectionStore protocol + SqlConnectionStore
+    connections.py   /api/connections CRUD + /test, /api/providers catalog
+    deps.py          DB session, connection store, cipher and provider factory deps
+  migrations/        Alembic env + versions (public schema; 0001_baseline, 0002_connections)
   tests/             pytest suite
 web/                 Next.js 16.5 + Tailwind v4 + shadcn app
   src/app/           pages + /api/auth/[...all] Better Auth route
@@ -53,8 +58,8 @@ uv run uvicorn app.main:app --reload
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy app tests
-uv run pytest        # 126 unit tests + 1 skipped Postgres test
-$env:RUN_DB_TESTS = "1"; uv run pytest   # 127 tests incl. real Postgres
+uv run pytest        # 166 unit tests + 2 skipped Postgres tests
+$env:RUN_DB_TESTS = "1"; uv run pytest   # 168 tests incl. real Postgres
 
 # Web
 cd ..\web
@@ -71,7 +76,7 @@ $env:FASTAPI_URL = "http://127.0.0.1:8000"; bun run auth:smoke   # also checks F
 
 **Web env (`web/.env.local`):** `DATABASE_URL` (shared Postgres; `postgresql+asyncpg://` normalised), `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, optional `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET` + `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `API_URL` (default `http://localhost:8000`; Next rewrite `/api/arcade/:path*` → `${API_URL}/api/:path*`). OAuth redirects: `http://localhost:3000/api/auth/callback/github` and `.../google`.
 
-**API env (`api/.env`):** `DATABASE_URL`, `BETTER_AUTH_URL` (must match web `BETTER_AUTH_URL`; used as JWT issuer + audience and JWKS base), `BETTER_AUTH_JWKS_CACHE_SECONDS` (300), `BETTER_AUTH_JWKS_TIMEOUT_SECONDS` (5).
+**API env (`api/.env`):** `DATABASE_URL`, `BETTER_AUTH_URL` (must match web `BETTER_AUTH_URL`; used as JWT issuer + audience and JWKS base), `BETTER_AUTH_JWKS_CACHE_SECONDS` (300), `BETTER_AUTH_JWKS_TIMEOUT_SECONDS` (5), `CONNECTIONS_ENCRYPTION_KEY` (base64 or 64-char hex decoding to 32 bytes; local-dev default only — generate a random key for any shared/production environment).
 
 **Auth bridge rules:** FastAPI accepts only `Authorization: Bearer <JWT>` with `alg=EdDSA`, verifies signature via `<BETTER_AUTH_URL>/api/auth/jwks`, checks `iss`/`aud` = `BETTER_AUTH_URL`, requires `exp`/`iat`/`sub`, and returns `401` + `WWW-Authenticate: Bearer` on bad tokens or `503` + `Retry-After: 5` when JWKS is unreachable. `/api/me` is canonical; `/me` is a hidden alias. `src/proxy.ts` uses `auth.api.getSession({ headers: request.headers })` and must stay in sync with protected routes (matcher `/account`, `/account/:path*`).
 
@@ -84,6 +89,9 @@ $env:FASTAPI_URL = "http://127.0.0.1:8000"; bun run auth:smoke   # also checks F
 - **Auth boundary:** Better Auth owns users/sessions; FastAPI trusts only verified JWT (`sub` = user id).
 - **AI output is untrusted:** Pydantic validation + one repair retry; game specs contain enums/numbers/colors only, no HTML/JS/URLs. `GameSpec` is an `Annotated[Union[4 models], Field(discriminator="template")]` validated through `TypeAdapter`; models use `extra="forbid"`. Check playability with `simulate_playability()` before accepting. Mock provider must stay deterministic and cover all 4 templates (run `pytest tests/test_mock_provider.py`).
 - **API keys encrypted at rest** with AES-256-GCM and per-record nonce; only last 4 chars stored/displayed; rotation allowed.
+- **Connections API rules (`app/connections.py`, `app/crypto.py`):** every route filters by `user_id` from the verified JWT and returns `404` for other users' ids. `api_key` is `SecretStr` on input and never returned; responses only carry `api_key_masked` (`••••` + last 4) and `key_last4`. Encryption AAD binds ciphertext to `user_id` + connection id + provider + encryption version (`connection_aad()`), so moved rows fail to decrypt. `provider` is immutable on PATCH; changing `api_key`/`model`/`account_id`/`base_url` resets test status; a label-only edit keeps the key and test status. Duplicate `(user_id, provider, label)` → `409` (also enforced by a DB unique constraint). Validation errors on `api_key` are sanitized in `main.py` (`"Invalid API key."`, input/ctx stripped) — keep this if you add fields. Provider config is validated at create/update through `validate_provider_config()` without network calls. `POST /{id}/test` decrypts in memory, calls the provider factory with `session_id=str(connection.id)` and `max_tokens=16`, saves safe `last_test_*` fields, returns `200` with `ok:false` + `error_code` on provider failure and `409` if the stored key cannot be decrypted.
+- **Connection tests:** unit tests inject an in-memory `ConnectionStore` via `app.dependency_overrides[get_connection_store]`, a fake user via `get_current_user`, and `provider_factory`/`connection_cipher` into `create_app(...)`; the Postgres test is skipped unless `RUN_DB_TESTS=1` and cleans up its own rows. Never assert on or store real keys.
+- **`ProviderRequest.max_tokens`:** optional per-call output cap; adapters clamp it with `effective_max_tokens()` (1–8192) and fall back to their default when `None`.
 - **Usage limits enforced before provider calls**, never only in the browser.
 - **Provider adapter pattern:** one `Provider` protocol, `build_provider()` registry with presets for openai/gemini/anthropic/openrouter/opencode/command_code/cloudflare/nvidia/custom; OpenAI-compatible family sends JSON mode where preset enables it; Cloudflare needs Account ID (URL-quoted), custom needs validated http(s) base URL, Command Code routes `claude` models to `/messages` and always sends `CommandCode-Session-Id` (same ID per provider instance). Tests must use `httpx.MockTransport` (never live network).
 - **Provider errors:** raise `ProviderError` with fixed safe messages + `code`/`retryable`; never echo upstream response bodies, keys, headers or secret-bearing causes. Keys go only in auth headers, never URLs/bodies/reprs.
