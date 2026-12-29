@@ -75,6 +75,22 @@ async function main(): Promise<void> {
   assert(session.response.ok && session.data.user?.email === email, "session should be active after sign-up");
   console.log(`✓ session: ${session.data.user.name} (${session.data.user.id})`);
 
+  const guardedPage = await fetch(`${baseUrl}/account`, {
+    headers: { cookie: signUp.cookie },
+    redirect: "manual",
+  });
+  assert(guardedPage.status === 200, `signed-in /account should render 200, got ${guardedPage.status}`);
+  const signedOutPage = await fetch(`${baseUrl}/account`, { redirect: "manual" });
+  assert(
+    signedOutPage.status === 307 || signedOutPage.status === 302,
+    `signed-out /account should redirect, got ${signedOutPage.status}`,
+  );
+  assert(
+    (signedOutPage.headers.get("location") ?? "").includes("/login"),
+    "signed-out /account redirect should point at /login",
+  );
+  console.log("✓ Next proxy: /account guarded for signed-in users and redirects when signed out");
+
   const tokenResponse = await request("/api/auth/token", { cookie: signUp.cookie });
   assert(tokenResponse.response.ok, `token endpoint returned ${tokenResponse.response.status}`);
   const token = tokenResponse.data.token;
@@ -91,6 +107,20 @@ async function main(): Promise<void> {
   const verified = await jwtVerify(token, remoteJwks, { issuer: baseUrl, audience: baseUrl });
   assert(verified.payload.sub === signUp.data.user.id, "JWT sub should match the Better Auth user id");
   console.log("✓ jwt verified with remote JWKS (issuer + audience + signature)");
+
+  const fastApiUrl = (process.env.FASTAPI_URL ?? "").replace(/\/+$/, "");
+  if (fastApiUrl) {
+    const meResponse = await fetch(`${fastApiUrl}/api/me`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    assert(meResponse.ok, `FastAPI /api/me returned ${meResponse.status}`);
+    const me = (await meResponse.json()) as { id?: string; email?: string };
+    assert(me.id === signUp.data.user.id, "FastAPI /api/me user id should match Better Auth user id");
+    assert(me.email === email, "FastAPI /api/me email should match");
+    const unauthorized = await fetch(`${fastApiUrl}/api/me`);
+    assert(unauthorized.status === 401, "FastAPI /api/me should reject a missing token with 401");
+    console.log("✓ FastAPI /api/me: accepts JWT, rejects missing token (401)");
+  }
 
   const signOut = await request("/api/auth/sign-out", {
     method: "POST",

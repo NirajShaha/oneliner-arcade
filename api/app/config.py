@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     database_url: str = "postgresql+asyncpg://arcade:arcade@localhost:5432/arcade"
     db_connect_timeout_seconds: float = 3.0
+    better_auth_url: str = "http://localhost:3000"
+    better_auth_jwks_cache_seconds: float = 300.0
+    better_auth_jwks_timeout_seconds: float = 5.0
 
 
 @lru_cache

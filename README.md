@@ -4,7 +4,7 @@
 
 Project 3 portfolio build — Python/FastAPI backend + Next.js 16.5 / Tailwind v4 / shadcn frontend + AI connections with per-user encrypted keys, usage limits and an eval harness.
 
-> **Status:** Session 3 — API scaffold, PostgreSQL + Alembic, Next.js 16.5 + Tailwind v4 + shadcn, Better Auth (email/password + Google + GitHub), JWT/JWKS bridge and CI are in place. Game features are built session by session (see [`PROGRESS.md`](PROGRESS.md)).
+> **Status:** Session 4 — API scaffold, PostgreSQL + Alembic, Next.js 16.5 + Tailwind v4 + shadcn, Better Auth (email/password + Google + GitHub), FastAPI JWKS JWT verification (`/api/me`), Next proxy route protection and CI are in place. Game features are built session by session (see [`PROGRESS.md`](PROGRESS.md)).
 
 ## Stack
 
@@ -102,6 +102,14 @@ Buttons appear automatically when both env vars for a provider are set. Email/pa
 | `GET /api/auth/token` | Short-lived EdDSA JWT for FastAPI (`Authorization: Bearer`) |
 | `GET /api/auth/jwks` | Public keys FastAPI uses to verify those JWTs |
 
+### FastAPI auth bridge
+
+- `GET /api/me` (alias `/me`) — requires `Authorization: Bearer <Better Auth JWT>`; returns `{ id, email, name, email_verified, image }`.
+- FastAPI verifies the JWT **EdDSA signature**, `iss`, `aud` (= `BETTER_AUTH_URL`) and `exp`/`iat` using keys fetched from `<BETTER_AUTH_URL>/api/auth/jwks` and cached in memory (5-minute default; refresh on unknown `kid`; 503 + `Retry-After: 5` if JWKS is unreachable). It never reads Better Auth session/password tables.
+- `401` responses include `WWW-Authenticate: Bearer`; missing/expired/wrong-issuer/wrong-audience/unknown-key/HS256 tokens are rejected.
+- Next.js `src/proxy.ts` protects `/account*` on the server with `auth.api.getSession` and redirects signed-out visitors to `/login?next=...`.
+- The account page’s **Verify with FastAPI /api/me** button calls `/api/arcade/me` (Next rewrite → FastAPI `/api/me`) with the minted JWT.
+
 ## Checks
 
 ```powershell
@@ -119,7 +127,7 @@ bun run typecheck
 bun run build
 ```
 
-`pytest` runs 9 unit tests + 1 Postgres integration test (skipped unless `RUN_DB_TESTS=1`). To run the integration test locally:
+`pytest` runs 24 unit tests + 1 Postgres integration test (skipped unless `RUN_DB_TESTS=1`). To run the integration test locally:
 
 ```powershell
 docker compose up -d postgres
@@ -136,11 +144,18 @@ cd web
 bun run auth:smoke
 ```
 
-It signs up a synthetic user, checks the session, mints a JWT, verifies it against `/api/auth/jwks` (issuer, audience, signature), signs out, signs back in, and prints one line per check.
+It signs up a synthetic user, checks the session, verifies the `/account` proxy guard, mints a JWT, verifies it against `/api/auth/jwks` (issuer, audience, signature), signs out, signs back in, and prints one line per check. With FastAPI running, also verify the protected API end-to-end:
+
+```powershell
+$env:FASTAPI_URL = "http://127.0.0.1:8000"
+bun run auth:smoke
+```
+
+That additionally calls `GET /api/me` with the minted JWT (expects `200` + same user) and without a token (expects `401`).
 
 CI runs two jobs against Postgres 17 services:
-- **API:** ruff, mypy, `alembic upgrade head`, pytest with `RUN_DB_TESTS=1`.
-- **Web:** `bun install --frozen-lockfile`, lint, typecheck, Drizzle migrate, build, standalone server + `bun run auth:smoke`.
+- **API:** ruff, mypy, `alembic upgrade head`, pytest with `RUN_DB_TESTS=1` (24 unit tests incl. valid/expired/wrong-issuer/wrong-audience/unknown-kid/HS256/unavailable-JWKS cases + 1 Postgres test).
+- **Web:** `bun install --frozen-lockfile`, lint, typecheck, Drizzle migrate, build, standalone server + `bun run auth:smoke` (incl. Next proxy and JWKS checks).
 - **Secret scan:** gitleaks on full history.
 
 ## Environment variables
@@ -154,6 +169,9 @@ CI runs two jobs against Postgres 17 services:
 | `LOG_LEVEL` | `INFO` | Structured JSON log level |
 | `DATABASE_URL` | `postgresql+asyncpg://arcade:arcade@localhost:5432/arcade` | Async Postgres URL (local dev defaults match `docker-compose.yml`) |
 | `DB_CONNECT_TIMEOUT_SECONDS` | `3` | Connection/pool timeout for readiness checks |
+| `BETTER_AUTH_URL` | `http://localhost:3000` | Expected JWT issuer/audience and base URL for `/api/auth/jwks` |
+| `BETTER_AUTH_JWKS_CACHE_SECONDS` | `300` | How long verified JWKS keys stay cached in memory |
+| `BETTER_AUTH_JWKS_TIMEOUT_SECONDS` | `5` | Timeout for fetching Better Auth JWKS |
 
 ### Web (`web/.env.local`)
 
