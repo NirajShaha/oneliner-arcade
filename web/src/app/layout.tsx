@@ -29,6 +29,12 @@ export const metadata: Metadata = {
   },
   description:
     "One prompt becomes a tiny playable browser game. Bring your own AI key, connect a provider, and share the arcade.",
+  openGraph: {
+    title: "OneLine Arcade — type it, play it, share it",
+    description:
+      "Type one line, get a tiny playable browser game. Bring your own AI key, remix public cabinets and enter the daily drop.",
+    type: "website",
+  },
 };
 
 export default function RootLayout({

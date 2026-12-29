@@ -26,12 +26,16 @@ export function SiteHeader() {
           <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-primary/60 bg-primary font-mono text-sm font-bold text-primary-foreground shadow-[3px_3px_0_#ff5a36]">
             1L
           </span>
-          <span className="font-display text-lg font-semibold tracking-tight">
-            ONE LINE <span className="text-primary">ARCADE</span>
+          <span className="font-display text-base font-semibold tracking-tight sm:text-lg">
+            <span className="hidden sm:inline">ONE LINE </span>
+            <span className="text-primary">ARCADE</span>
           </span>
         </Link>
 
-        <nav className="hidden items-center gap-7 text-sm text-muted-foreground md:flex">
+        <nav className="hidden items-center gap-5 text-sm text-muted-foreground lg:flex xl:gap-6">
+          <Link className="transition hover:text-foreground" href="/#demo">
+            Live demo
+          </Link>
           <Link className="transition hover:text-foreground" href="/#how-it-works">
             How it works
           </Link>
@@ -61,11 +65,14 @@ export function SiteHeader() {
             </>
           ) : (
             <>
-              <Button asChild variant="ghost" size="lg">
+              <Button asChild variant="ghost" size="lg" className="px-3 sm:px-4">
                 <Link href="/login">Sign in</Link>
               </Button>
-              <Button asChild size="lg">
-                <Link href="/register">Start playing</Link>
+              <Button asChild size="lg" className="px-3 sm:px-4">
+                <Link href="/register">
+                  <span className="sm:hidden">Start</span>
+                  <span className="hidden sm:inline">Start playing</span>
+                </Link>
               </Button>
             </>
           )}
