@@ -4,7 +4,7 @@
 
 Project 3 portfolio build — Python/FastAPI backend + Next.js 16.5 / Tailwind v4 / shadcn frontend + AI connections with per-user encrypted keys, usage limits and an eval harness.
 
-> **Status:** Session 9a — API scaffold, PostgreSQL + Alembic, Next.js 16.5 + Tailwind v4 + shadcn, Better Auth (email/password + Google + GitHub), FastAPI JWKS JWT verification (`/api/me`), Next proxy protection, strict GameSpec schemas for 4 templates, playability simulator, prompt builder, deterministic mock provider, real provider adapters (OpenAI-compatible, Gemini, Anthropic, Command Code), schema-validation repair retry, encrypted per-user AI connections API (AES-256-GCM), masked keys, test connection, provider/model presets, server-side usage limits/alerts (usage events, limits CRUD, 80% alerts, atomic pre-call hard stop, usage summary), and game generation/publish/share/tweak/remix APIs with unique slugs are in place. Daily themes, gallery, votes/leaderboard and the game UI come next (see [`PROGRESS.md`](PROGRESS.md)).
+> **Status:** Session 9b — API scaffold, PostgreSQL + Alembic, Next.js 16.5 + Tailwind v4 + shadcn, Better Auth (email/password + Google + GitHub), FastAPI JWKS JWT verification (`/api/me`), Next proxy protection, strict GameSpec schemas for 4 templates, playability simulator, prompt builder, deterministic mock provider, real provider adapters (OpenAI-compatible, Gemini, Anthropic, Command Code), schema-validation repair retry, encrypted per-user AI connections API (AES-256-GCM), masked keys, test connection, provider/model presets, server-side usage limits/alerts (usage events, limits CRUD, 80% alerts, atomic pre-call hard stop, usage summary), game generation/publish/share/tweak/remix APIs with unique slugs, and the social loop (daily themes + submissions + votes, gallery filters + pagination, leaderboard, likes) are in place. Eval harness, the game engine/UI and deployment come next (see [`PROGRESS.md`](PROGRESS.md)).
 
 ## Stack
 
@@ -235,7 +235,27 @@ Tokens are metered from actual provider usage after the call, so the **token** l
 
 **Schema (`0004_games`):** `games` — UUID `id`, unique `slug`, `user_id`, `creator_name`, `title`, `prompt`, `template`, `spec` JSONB, `status` (`draft`/`unlisted`/`published`/`removed`), `plays`, `likes`, self-FK `parent_game_id` (`ON DELETE SET NULL`), `parent_slug`, `derivation` (`tweak`/`remix`), timestamps, `published_at`; checks on status/template/counters/derivation; indexes on `(user_id, created_at)`, `(status, published_at)`, `parent_game_id`. Specs are stored only after `GameSpec` validation + playability; remix re-validates the stored spec before copying.
 
-**Tests:** **229 unit tests + 6 Postgres integration tests (235 total)**. Session 9a adds 31 tests (29 unit + 2 Postgres): slug/creator-name rules, generate success (factory key/model/session/timeout, provider prompt, usage event, summary, response shape), validation before usage, owned-connection/payload checks, default vs override model, hard stop `429` before provider call for generate and tweak, 10 provider-error→status/usage mappings, factory error, invalid model output with token totals, decrypt failure, unexpected exception finalization, tweak linking/template override/usage, tweak bad-input rejections without usage, publish/unpublish/delete/share/play lifecycle, remix copy without usage/provider call and draft/removed/unknown scoping, slug collision retry and exhaustion, creator-name fallback, my-games pagination/filter/isolation, usage summary reflection, plus 2 real-Postgres tests: full generate→publish→play→tweak→remix→list→delete flow (JSONB spec + usage + FK), and slug uniqueness/`ON DELETE SET NULL` behavior.
+**Tests:** Session 9a added 31 tests (29 unit + 2 Postgres): slug/creator-name rules, generate success (factory key/model/session/timeout, provider prompt, usage event, summary, response shape), validation before usage, owned-connection/payload checks, default vs override model, hard stop `429` before provider call for generate and tweak, 10 provider-error→status/usage mappings, factory error, invalid model output with token totals, decrypt failure, unexpected exception finalization, tweak linking/template override/usage, tweak bad-input rejections without usage, publish/unpublish/delete/share/play lifecycle, remix copy without usage/provider call and draft/removed/unknown scoping, slug collision retry and exhaustion, creator-name fallback, my-games pagination/filter/isolation, usage summary reflection, plus 2 real-Postgres tests: full generate→publish→play→tweak→remix→list→delete flow (JSONB spec + usage + FK), and slug uniqueness/`ON DELETE SET NULL` behavior.
+
+### Daily themes, gallery, leaderboard and likes (Session 9b)
+
+Public reads need no auth: `/api/daily*`, `/api/gallery`, `/api/leaderboard`. Actions require the Better Auth Bearer JWT: submit, vote, like. All dates are **UTC**.
+
+| Method | Path | Behaviour |
+|---|---|---|
+| `GET` | `/api/daily?limit=50&offset=0` | Public. Today's UTC theme (deterministically chosen from 10 built-in themes by `date.toordinal() % 10`, row created lazily), `voting_open`, and entries ranked by votes desc, then earliest submission first, then id. `limit` 1–100, `offset` ≥ 0; ranks are `offset + index + 1`. |
+| `GET` | `/api/daily/{theme_date}` | Public. Same board for a past or current date — future → 404; a past date with no stored row still returns its deterministic theme with no entries and `voting_open: false`. |
+| `POST` | `/api/daily/{theme_date}/submit` | Auth. Body `{game_id}`. Today only and active theme only (else 409). Game must be owned (404) and `published` (409 before publishing). One submission per user per day and one per game per day (DB unique constraints → 409 "You already submitted a game for this daily theme."). Returns `201 {theme_date, theme, game_id, created_at}`. |
+| `POST` | `/api/daily/{theme_date}/games/{game_id}/vote` | Auth. Today only + active theme (else 409). Game must be a submitted, currently `published` game (else 404) and not your own (400). Toggles your vote: `{theme_date, game_id, voted, votes}` — call again to remove it; a user may vote for several games per day. |
+| `GET` | `/api/gallery?page=1&page_size=12&template=&sort=newest&q=` | Public. Published games only. `page_size` 1–24; `template` filter (`catcher`/`runner`/`whack`/`match`); `sort` = `newest` (`published_at` desc), `top` (likes desc, plays desc, `published_at` desc), `plays` (plays desc, `published_at` desc); `q` ≤60 chars case-insensitive literal search over title, creator name and tagline (LIKE wildcards `%`/`_` are escaped); pagination meta + echoed `template`/`sort`/`q`. |
+| `GET` | `/api/leaderboard?page=1&page_size=20` | Public. All-time top published games ordered by likes desc, plays desc, published_at desc (same as gallery `sort=top`), global 1-based ranks across pages; `page_size` 1–50; items `{rank, game}`. Daily rankings live in the daily board entries. |
+| `POST` | `/api/share/games/{slug}/like` | Auth. Toggles a like on a `published` or `unlisted` game: `{slug, liked, likes}`. Draft/removed/unknown → 404. Updates the denormalized `games.likes` counter shown in share, gallery and leaderboard. |
+
+**Visibility rules:** daily entries and gallery only include games whose status is `published` — unpublished or removed submissions disappear from the board (and cannot be voted on) while their submission/vote rows stay; republishing restores the entry with its votes. Remixing doesn't affect submissions. Submitting does not consume AI usage; voting/liking are free.
+
+**Schema (`0005_daily_gallery`):** `daily_themes` (`date` PK, `theme` 80, `description` 240, `active` default true, `created_at`); `game_submissions` (UUID id, `theme_date` FK `daily_themes.date` CASCADE, `game_id` FK `games.id` CASCADE, `user_id`, `created_at`; unique `(theme_date, game_id)` and `(theme_date, user_id)`, index `(theme_date, created_at)`); `votes` (UUID id, `theme_date` FK CASCADE, `game_id` FK CASCADE, `user_id`, `created_at`; unique `(theme_date, game_id, user_id)`, index `(theme_date, game_id)`); `game_likes` (UUID id, `game_id` FK CASCADE, `user_id`, `created_at`; unique `(game_id, user_id)`, index `user_id`). Toggles use PostgreSQL `INSERT … ON CONFLICT DO NOTHING RETURNING`; the like toggle atomically updates `games.likes` (never below 0).
+
+**Tests:** **241 unit tests + 7 Postgres integration tests (248 total)**. Session 9b adds 13 tests (12 unit + 1 Postgres): theme pool/deterministic rotation/UTC day boundaries; public reads vs auth-required actions; daily resolution for today/past/future/invalid + pagination limits; submit validation (not owned, not published, closed past/future, duplicate user/day, invalid payload) and daily entry shape; hiding on unpublish/remove and restoring votes on republish; vote toggle on/off/on, self-vote 400, multiple voters and multiple games per day; ranking + hidden non-published submissions + daily pagination + past board; closed/inactive theme cases and vote-before-theme 404; gallery template/sort/plays/search/LIKE-escape/pagination/validation; leaderboard ranking + pagination; like toggle on published/unlisted and 404s for draft/removed/unknown with gallery/leaderboard reflection; full generate→publish→submit→vote→gallery→leaderboard→like→play flow; plus one real-Postgres flow covering tables, unique constraints (duplicate submission 409, vote/like toggles), JSONB tagline search, pagination, unpublish/republish and cascade cleanup.
 
 ## Checks
 
@@ -254,7 +274,7 @@ bun run typecheck
 bun run build
 ```
 
-`pytest` runs 229 unit tests + 6 Postgres integration tests (skipped unless `RUN_DB_TESTS=1`). To run the integration tests locally:
+`pytest` runs 241 unit tests + 7 Postgres integration tests (skipped unless `RUN_DB_TESTS=1`). To run the integration tests locally:
 
 ```powershell
 docker compose up -d postgres
@@ -281,7 +301,7 @@ bun run auth:smoke
 That additionally calls `GET /api/me` with the minted JWT (expects `200` + same user) and without a token (expects `401`).
 
 CI runs two jobs against Postgres 17 services:
-- **API:** ruff, mypy, `alembic upgrade head`, pytest with `RUN_DB_TESTS=1` (229 unit tests incl. auth edge cases, GameSpec validation, simulator, prompt builder, mock provider, provider contract tests, repair retry, encryption, connections API, usage limits/events/alerts, games generate/publish/share/tweak/remix + 6 Postgres tests = 235).
+- **API:** ruff, mypy, `alembic upgrade head`, pytest with `RUN_DB_TESTS=1` (241 unit tests incl. auth edge cases, GameSpec validation, simulator, prompt builder, mock provider, provider contract tests, repair retry, encryption, connections API, usage limits/events/alerts, games generate/publish/share/tweak/remix, daily themes/votes/gallery/leaderboard/likes + 7 Postgres tests = 248).
 - **Web:** `bun install --frozen-lockfile`, lint, typecheck, Drizzle migrate, build, standalone server + `bun run auth:smoke` (incl. Next proxy and JWKS checks).
 - **Secret scan:** gitleaks on full history.
 
