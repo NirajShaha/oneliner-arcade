@@ -8,6 +8,7 @@ from app.connection_store import ConnectionStore, SqlConnectionStore
 from app.crypto import ConnectionCipher
 from app.game_store import GameStore, SqlGameStore
 from app.providers.base import Provider
+from app.social_store import SocialStore, SqlSocialStore
 from app.usage_store import SqlUsageStore, UsageStore
 
 
@@ -62,3 +63,9 @@ def get_game_store(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> GameStore:
     return SqlGameStore(session)
+
+
+def get_social_store(
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> SocialStore:
+    return SqlSocialStore(session)

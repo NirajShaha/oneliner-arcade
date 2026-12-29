@@ -1,10 +1,11 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -272,3 +273,104 @@ class Game(Base):
         nullable=False,
     )
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class DailyTheme(Base):
+    """One daily prompt per UTC date (seeded deterministically from the built-in pool)."""
+
+    __tablename__ = "daily_themes"
+
+    date: Mapped[date] = mapped_column(Date, primary_key=True)
+    theme: Mapped[str] = mapped_column(String(80), nullable=False)
+    description: Mapped[str] = mapped_column(String(240), nullable=False)
+    active: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=text("true"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+
+class GameSubmission(Base):
+    """A published game submitted to a daily theme (one per user and one per game per day)."""
+
+    __tablename__ = "game_submissions"
+    __table_args__ = (
+        UniqueConstraint("theme_date", "game_id", name="uq_game_submissions_theme_game"),
+        UniqueConstraint("theme_date", "user_id", name="uq_game_submissions_theme_user"),
+        Index("ix_game_submissions_theme_created", "theme_date", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    theme_date: Mapped[date] = mapped_column(
+        Date,
+        ForeignKey("daily_themes.date", ondelete="CASCADE"),
+        nullable=False,
+    )
+    game_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("games.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    user_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+
+class Vote(Base):
+    """One daily vote per user per submitted game (toggleable)."""
+
+    __tablename__ = "votes"
+    __table_args__ = (
+        UniqueConstraint("theme_date", "game_id", "user_id", name="uq_votes_theme_game_user"),
+        Index("ix_votes_theme_game", "theme_date", "game_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    theme_date: Mapped[date] = mapped_column(
+        Date,
+        ForeignKey("daily_themes.date", ondelete="CASCADE"),
+        nullable=False,
+    )
+    game_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("games.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    user_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+
+class GameLike(Base):
+    """One like per user per game (toggleable); ``games.likes`` keeps the denormalized count."""
+
+    __tablename__ = "game_likes"
+    __table_args__ = (
+        UniqueConstraint("game_id", "user_id", name="uq_game_likes_game_user"),
+        Index("ix_game_likes_user_id", "user_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    game_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("games.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    user_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
