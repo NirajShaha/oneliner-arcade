@@ -3,8 +3,13 @@ import type {
   CatchGood,
   CatcherGameSpec,
   GameSpec,
+  MatchCard,
+  MatchGameSpec,
   RunnerCollectible,
   RunnerGameSpec,
+  WhackBomb,
+  WhackGameSpec,
+  WhackTarget,
 } from "./spec";
 
 export const WORLD_WIDTH = 480;
@@ -13,7 +18,11 @@ export const GROUND_Y = 292;
 export const PLAYER_X = 88;
 
 export type GameStatus = "ready" | "playing" | "paused" | "won" | "lost";
-export type PlayableGameSpec = CatcherGameSpec | RunnerGameSpec;
+export type PlayableGameSpec =
+  | CatcherGameSpec
+  | RunnerGameSpec
+  | WhackGameSpec
+  | MatchGameSpec;
 
 export interface GameInput {
   left: boolean;
@@ -36,6 +45,14 @@ export type GameEvent =
   | { type: "slide" }
   | { type: "collect"; item: RunnerCollectible }
   | { type: "hit"; damage: number }
+  | { type: "whack"; item: WhackTarget }
+  | { type: "bomb"; item: WhackBomb; damage: number }
+  | { type: "whiff"; slot: number }
+  | { type: "flip"; card: MatchCard }
+  | { type: "match"; item: MatchCard; points: number }
+  | { type: "mismatch"; item: MatchCard }
+  | { type: "mismatch-end" }
+  | { type: "peek-end" }
   | { type: "win" }
   | { type: "lose" };
 
@@ -49,6 +66,9 @@ export interface GameHud {
   progress: number;
   template: PlayableGameSpec["template"];
   slowMs: number;
+  peekMs: number;
+  pairsMatched: number;
+  pairsTotal: number;
 }
 
 export interface CatcherItemState {
@@ -114,7 +134,57 @@ export interface RunnerState {
   random: () => number;
 }
 
-export type GameState = CatcherState | RunnerState;
+export interface WhackEntityState {
+  id: number;
+  slot: number;
+  kind: "target" | "bomb";
+  targetIndex: number;
+  bombIndex: number;
+  remainingMs: number;
+  wobble: number;
+}
+
+export interface WhackState {
+  template: "whack";
+  status: GameStatus;
+  elapsedMs: number;
+  score: number;
+  lives: number;
+  maxLives: number;
+  entities: WhackEntityState[];
+  spawnTimerMs: number;
+  cursor: number;
+  nextId: number;
+  random: () => number;
+}
+
+export interface MatchCardState {
+  id: number;
+  itemIndex: number;
+  faceUp: boolean;
+  matched: boolean;
+}
+
+export interface MatchState {
+  template: "match";
+  status: GameStatus;
+  elapsedMs: number;
+  score: number;
+  lives: number;
+  maxLives: number;
+  cards: MatchCardState[];
+  selected: number | null;
+  mismatch: [number, number] | null;
+  mismatchMs: number;
+  peekRemainingMs: number;
+  cursor: number;
+  pairsMatched: number;
+  totalPairs: number;
+}
+
+export type GameState = CatcherState | RunnerState | WhackState | MatchState;
+
+export type CursorDirection = "left" | "right" | "up" | "down";
 
 // Catcher tuning (logical units are 480x360).
 const CATCH_MIN_Y = 300;
@@ -143,6 +213,22 @@ const RUNNER_COLLECT_DISTANCE = 40;
 const RUNNER_SPEED_BASE = 150;
 const RUNNER_SPEED_PER_LEVEL = 35;
 
+// Whack tuning.
+export const WHACK_GRID_SIZE = 3;
+export const WHACK_SLOT_COUNT = WHACK_GRID_SIZE * WHACK_GRID_SIZE;
+export const WHACK_BOUNDS = {
+  left: 42,
+  top: 54,
+  cellW: 132,
+  cellH: 92,
+} as const;
+const WHACK_BOMB_CHANCE = 0.22;
+
+// Match tuning.
+export const MATCH_COLUMNS = 4;
+export const MATCH_PAIR_POINTS = 100;
+export const MATCH_MISMATCH_HOLD_MS = 750;
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
@@ -165,7 +251,23 @@ export function createSeededRandom(seed: number): () => number {
 }
 
 export function isPlayableSpec(spec: GameSpec): spec is PlayableGameSpec {
-  return spec.template === "catcher" || spec.template === "runner";
+  if (!spec || typeof spec !== "object") return false;
+  return (
+    spec.template === "catcher" ||
+    spec.template === "runner" ||
+    spec.template === "whack" ||
+    spec.template === "match"
+  );
+}
+
+export function roundDurationMs(spec: PlayableGameSpec): number {
+  if (spec.template === "catcher" || spec.template === "runner") {
+    return spec.duration_seconds * 1000;
+  }
+  if (spec.template === "whack") {
+    return spec.round_duration_seconds * 1000;
+  }
+  return spec.time_limit_seconds * 1000;
 }
 
 export function createCatcherState(
@@ -219,13 +321,167 @@ export function createRunnerState(
   };
 }
 
+/** Centre of one Whack grid slot in logical 480x360 coordinates. */
+export function whackSlotCenter(slot: number): { x: number; y: number } {
+  const safe = clamp(Math.floor(slot), 0, WHACK_SLOT_COUNT - 1);
+  const col = safe % WHACK_GRID_SIZE;
+  const row = Math.floor(safe / WHACK_GRID_SIZE);
+  return {
+    x: WHACK_BOUNDS.left + col * WHACK_BOUNDS.cellW + WHACK_BOUNDS.cellW / 2,
+    y: WHACK_BOUNDS.top + row * WHACK_BOUNDS.cellH + WHACK_BOUNDS.cellH / 2,
+  };
+}
+
+export function whackSlotAt(x: number, y: number): number | null {
+  const gridWidth = WHACK_BOUNDS.cellW * WHACK_GRID_SIZE;
+  const gridHeight = WHACK_BOUNDS.cellH * WHACK_GRID_SIZE;
+  const relX = x - WHACK_BOUNDS.left;
+  const relY = y - WHACK_BOUNDS.top;
+  if (relX < 0 || relY < 0 || relX >= gridWidth || relY >= gridHeight) {
+    return null;
+  }
+  const col = Math.floor(relX / WHACK_BOUNDS.cellW);
+  const row = Math.floor(relY / WHACK_BOUNDS.cellH);
+  return row * WHACK_GRID_SIZE + col;
+}
+
+export function createWhackState(
+  spec: WhackGameSpec,
+  random: () => number = Math.random,
+): WhackState {
+  return {
+    template: "whack",
+    status: "ready",
+    elapsedMs: 0,
+    score: 0,
+    lives: spec.lives,
+    maxLives: spec.lives,
+    entities: [],
+    spawnTimerMs: 0,
+    cursor: 4,
+    nextId: 1,
+    random,
+  };
+}
+
+export function matchCardCount(spec: MatchGameSpec): number {
+  return spec.card_pairs * 2;
+}
+
+export interface MatchLayout {
+  cols: number;
+  rows: number;
+  cardW: number;
+  cardH: number;
+  gap: number;
+  top: number;
+}
+
+export function matchLayout(spec: MatchGameSpec): MatchLayout {
+  const total = matchCardCount(spec);
+  const cols = MATCH_COLUMNS;
+  const rows = Math.ceil(total / cols);
+  const cardW = 88;
+  const gap = 12;
+  const availableTop = 58;
+  const availableHeight = 274;
+  const cardH = Math.min(
+    96,
+    Math.floor((availableHeight - gap * (rows - 1)) / rows),
+  );
+  const totalHeight = rows * cardH + (rows - 1) * gap;
+  const top = availableTop + Math.max(0, Math.floor((availableHeight - totalHeight) / 2));
+  return { cols, rows, cardW, cardH, gap, top };
+}
+
+export function matchCardRect(
+  spec: MatchGameSpec,
+  index: number,
+): { x: number; y: number; w: number; h: number } {
+  const total = matchCardCount(spec);
+  const safe = clamp(Math.floor(index), 0, total - 1);
+  const layout = matchLayout(spec);
+  const row = Math.floor(safe / layout.cols);
+  const col = safe % layout.cols;
+  const rowStart = row * layout.cols;
+  const rowCount = Math.min(layout.cols, total - rowStart);
+  const rowWidth = rowCount * layout.cardW + (rowCount - 1) * layout.gap;
+  const startX = (WORLD_WIDTH - rowWidth) / 2;
+  return {
+    x: startX + col * (layout.cardW + layout.gap),
+    y: layout.top + row * (layout.cardH + layout.gap),
+    w: layout.cardW,
+    h: layout.cardH,
+  };
+}
+
+export function matchCardIndexAt(
+  spec: MatchGameSpec,
+  x: number,
+  y: number,
+): number | null {
+  const total = matchCardCount(spec);
+  const pad = 3;
+  for (let index = 0; index < total; index += 1) {
+    const rect = matchCardRect(spec, index);
+    if (
+      x >= rect.x - pad &&
+      x <= rect.x + rect.w + pad &&
+      y >= rect.y - pad &&
+      y <= rect.y + rect.h + pad
+    ) {
+      return index;
+    }
+  }
+  return null;
+}
+
+export function createMatchState(
+  spec: MatchGameSpec,
+  random: () => number = Math.random,
+): MatchState {
+  const deck: number[] = [];
+  for (let itemIndex = 0; itemIndex < spec.card_pairs; itemIndex += 1) {
+    deck.push(itemIndex, itemIndex);
+  }
+  for (let index = deck.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(random() * (index + 1));
+    const current = deck[index]!;
+    deck[index] = deck[swapIndex]!;
+    deck[swapIndex] = current;
+  }
+  const cards: MatchCardState[] = deck.map((itemIndex, index) => ({
+    id: index + 1,
+    itemIndex,
+    faceUp: false,
+    matched: false,
+  }));
+  return {
+    template: "match",
+    status: "ready",
+    elapsedMs: 0,
+    score: 0,
+    lives: 0,
+    maxLives: 0,
+    cards,
+    selected: null,
+    mismatch: null,
+    mismatchMs: 0,
+    peekRemainingMs: spec.peek_ms,
+    cursor: 0,
+    pairsMatched: 0,
+    totalPairs: spec.card_pairs,
+  };
+}
+
 export function createGameState(
   spec: PlayableGameSpec,
   random: () => number = Math.random,
 ): GameState {
-  return spec.template === "catcher"
-    ? createCatcherState(spec, random)
-    : createRunnerState(spec, random);
+  if (spec.template === "catcher") return createCatcherState(spec, random);
+  if (spec.template === "runner") return createRunnerState(spec, random);
+  if (spec.template === "whack") return createWhackState(spec, random);
+  return createMatchState(spec, random);
 }
 
 /** Move a ready or paused game into the playing state. */
@@ -513,6 +769,258 @@ export function stepRunner(
   return events;
 }
 
+function spawnWhackEntity(state: WhackState, spec: WhackGameSpec): void {
+  const occupied = new Set(state.entities.map((entity) => entity.slot));
+  const freeSlots: number[] = [];
+  for (let slot = 0; slot < WHACK_SLOT_COUNT; slot += 1) {
+    if (!occupied.has(slot)) freeSlots.push(slot);
+  }
+  if (freeSlots.length === 0) return;
+
+  const spawnBomb = spec.bombs.length > 0 && state.random() < WHACK_BOMB_CHANCE;
+  const slot = freeSlots[randomIndex(state.random, freeSlots.length)] ?? 0;
+  const wobble = state.random() * Math.PI * 2;
+  if (spawnBomb && spec.bombs.length > 0) {
+    const bombIndex = randomIndex(state.random, spec.bombs.length);
+    state.entities.push({
+      id: state.nextId++,
+      slot,
+      kind: "bomb",
+      targetIndex: 0,
+      bombIndex,
+      remainingMs: spec.target_lifetime_ms,
+      wobble,
+    });
+    return;
+  }
+  const targetIndex = randomIndex(state.random, spec.targets.length);
+  state.entities.push({
+    id: state.nextId++,
+    slot,
+    kind: "target",
+    targetIndex,
+    bombIndex: 0,
+    remainingMs: spec.target_lifetime_ms,
+    wobble,
+  });
+}
+
+export function stepWhack(
+  state: WhackState,
+  spec: WhackGameSpec,
+  _input: GameInput,
+  dtMs: number,
+): GameEvent[] {
+  if (state.status !== "playing") return [];
+  const dt = Math.min(Math.max(dtMs, 0), 100) / 1000;
+  if (dt <= 0) return [];
+
+  const events: GameEvent[] = [];
+  state.elapsedMs += dt * 1000;
+  state.spawnTimerMs -= dt * 1000;
+  let spawns = 0;
+  while (state.spawnTimerMs <= 0 && spawns < 4) {
+    spawnWhackEntity(state, spec);
+    state.spawnTimerMs += spec.spawn_interval_ms;
+    spawns += 1;
+  }
+  for (const entity of state.entities) {
+    entity.remainingMs -= dt * 1000;
+  }
+  state.entities = state.entities.filter((entity) => entity.remainingMs > 0);
+
+  if (state.elapsedMs >= spec.round_duration_seconds * 1000) {
+    state.elapsedMs = spec.round_duration_seconds * 1000;
+    state.status = "won";
+    state.entities = [];
+    events.push({ type: "win" });
+  }
+  return events;
+}
+
+/**
+ * Whack the entity in a grid slot right now. Hits are discrete actions
+ * (tap / key press), not continuous inputs, so this mutates state directly
+ * and returns the events for audio feedback and HUD updates.
+ */
+export function whackSlot(
+  state: WhackState,
+  spec: WhackGameSpec,
+  slot: number,
+): GameEvent[] {
+  if (state.status !== "playing") return [];
+  if (!Number.isInteger(slot) || slot < 0 || slot >= WHACK_SLOT_COUNT) return [];
+  state.cursor = slot;
+  const entityIndex = state.entities.findIndex((entity) => entity.slot === slot);
+  if (entityIndex === -1) return [{ type: "whiff", slot }];
+  const [entity] = state.entities.splice(entityIndex, 1);
+  if (!entity) return [];
+
+  if (entity.kind === "bomb") {
+    const bomb = spec.bombs[entity.bombIndex];
+    if (!bomb) return [];
+    state.lives = Math.max(0, state.lives - 1);
+    const events: GameEvent[] = [{ type: "bomb", item: bomb, damage: 1 }];
+    if (state.lives === 0) {
+      state.status = "lost";
+      state.entities = [];
+      events.push({ type: "lose" });
+    }
+    return events;
+  }
+
+  const target = spec.targets[entity.targetIndex];
+  if (!target) return [];
+  state.score += target.points;
+  return [{ type: "whack", item: target }];
+}
+
+export function moveWhackCursor(
+  state: WhackState,
+  direction: CursorDirection,
+): number {
+  if (state.status !== "playing") return state.cursor;
+  const col = state.cursor % WHACK_GRID_SIZE;
+  const row = Math.floor(state.cursor / WHACK_GRID_SIZE);
+  let nextCol = col;
+  let nextRow = row;
+  if (direction === "left") nextCol = Math.max(0, col - 1);
+  else if (direction === "right") nextCol = Math.min(WHACK_GRID_SIZE - 1, col + 1);
+  else if (direction === "up") nextRow = Math.max(0, row - 1);
+  else nextRow = Math.min(WHACK_GRID_SIZE - 1, row + 1);
+  state.cursor = nextRow * WHACK_GRID_SIZE + nextCol;
+  return state.cursor;
+}
+
+export function stepMatch(
+  state: MatchState,
+  spec: MatchGameSpec,
+  _input: GameInput,
+  dtMs: number,
+): GameEvent[] {
+  if (state.status !== "playing") return [];
+  const dt = Math.min(Math.max(dtMs, 0), 100) / 1000;
+  if (dt <= 0) return [];
+
+  const events: GameEvent[] = [];
+  state.elapsedMs += dt * 1000;
+
+  if (state.peekRemainingMs > 0) {
+    state.peekRemainingMs = Math.max(0, state.peekRemainingMs - dt * 1000);
+    if (state.peekRemainingMs === 0) events.push({ type: "peek-end" });
+  }
+
+  if (state.mismatchMs > 0) {
+    state.mismatchMs = Math.max(0, state.mismatchMs - dt * 1000);
+    if (state.mismatchMs === 0 && state.mismatch) {
+      for (const index of state.mismatch) {
+        const card = state.cards[index];
+        if (card) card.faceUp = false;
+      }
+      state.mismatch = null;
+      events.push({ type: "mismatch-end" });
+    }
+  }
+
+  if (state.elapsedMs >= spec.time_limit_seconds * 1000) {
+    state.elapsedMs = spec.time_limit_seconds * 1000;
+    state.status = "lost";
+    state.selected = null;
+    state.mismatch = null;
+    state.mismatchMs = 0;
+    events.push({ type: "lose" });
+  }
+  return events;
+}
+
+/** Flip one Match card (tap or cursor action). Ignores clicks during peek/mismatch hold. */
+export function flipCardAt(
+  state: MatchState,
+  spec: MatchGameSpec,
+  index: number,
+): GameEvent[] {
+  if (state.status !== "playing") return [];
+  if (!Number.isInteger(index) || index < 0 || index >= state.cards.length) return [];
+  if (state.peekRemainingMs > 0 || state.mismatchMs > 0) return [];
+  const card = state.cards[index];
+  if (!card || card.matched || card.faceUp) return [];
+  const item = spec.card_items[card.itemIndex];
+  if (!item) return [];
+  state.cursor = index;
+
+  if (state.selected === null) {
+    card.faceUp = true;
+    state.selected = index;
+    return [{ type: "flip", card: item }];
+  }
+  if (state.selected === index) return [];
+  const first = state.cards[state.selected];
+  if (!first) {
+    state.selected = null;
+    return [];
+  }
+  card.faceUp = true;
+
+  if (first.itemIndex === card.itemIndex) {
+    first.matched = true;
+    card.matched = true;
+    state.selected = null;
+    state.pairsMatched += 1;
+    state.score += MATCH_PAIR_POINTS;
+    const events: GameEvent[] = [
+      { type: "match", item, points: MATCH_PAIR_POINTS },
+    ];
+    if (state.pairsMatched >= state.totalPairs) {
+      state.status = "won";
+      events.push({ type: "win" });
+    }
+    return events;
+  }
+
+  state.mismatch = [state.selected, index];
+  state.mismatchMs = MATCH_MISMATCH_HOLD_MS;
+  state.selected = null;
+  return [{ type: "mismatch", item }];
+}
+
+export function activateMatchCursor(
+  state: MatchState,
+  spec: MatchGameSpec,
+): GameEvent[] {
+  return flipCardAt(state, spec, state.cursor);
+}
+
+export function moveMatchCursor(
+  state: MatchState,
+  spec: MatchGameSpec,
+  direction: CursorDirection,
+): number {
+  if (state.status !== "playing") return state.cursor;
+  const total = state.cards.length;
+  if (total === 0) return state.cursor;
+  const cols = matchLayout(spec).cols;
+  const rows = Math.ceil(total / cols);
+  let index = clamp(state.cursor, 0, total - 1);
+  let row = Math.floor(index / cols);
+  let col = index % cols;
+
+  if (direction === "left") {
+    col = Math.max(0, col - 1);
+  } else if (direction === "right") {
+    const next = index + 1;
+    if (next < total && Math.floor(next / cols) === row) col += 1;
+  } else if (direction === "up") {
+    row = Math.max(0, row - 1);
+  } else {
+    row = Math.min(rows - 1, row + 1);
+  }
+  const rowCount = Math.min(cols, total - row * cols);
+  col = Math.min(col, rowCount - 1);
+  index = row * cols + col;
+  state.cursor = index;
+  return state.cursor;
+}
+
 export function stepGame(
   state: GameState,
   spec: PlayableGameSpec,
@@ -525,11 +1033,17 @@ export function stepGame(
   if (state.template === "runner" && spec.template === "runner") {
     return stepRunner(state, spec, input, dtMs);
   }
+  if (state.template === "whack" && spec.template === "whack") {
+    return stepWhack(state, spec, input, dtMs);
+  }
+  if (state.template === "match" && spec.template === "match") {
+    return stepMatch(state, spec, input, dtMs);
+  }
   return [];
 }
 
 export function getHud(state: GameState, spec: PlayableGameSpec): GameHud {
-  const durationMs = spec.duration_seconds * 1000;
+  const durationMs = roundDurationMs(spec);
   const elapsed = Math.min(state.elapsedMs, durationMs);
   return {
     status: state.status,
@@ -541,5 +1055,8 @@ export function getHud(state: GameState, spec: PlayableGameSpec): GameHud {
     progress: durationMs > 0 ? Math.min(1, elapsed / durationMs) : 1,
     template: state.template,
     slowMs: state.template === "catcher" ? state.slowMs : 0,
+    peekMs: state.template === "match" ? state.peekRemainingMs : 0,
+    pairsMatched: state.template === "match" ? state.pairsMatched : 0,
+    pairsTotal: state.template === "match" ? state.totalPairs : 0,
   };
 }

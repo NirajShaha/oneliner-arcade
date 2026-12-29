@@ -6,7 +6,8 @@ import { EngineBench } from "@/components/game/engine-bench";
 
 export const metadata: Metadata = {
   title: "Engine bench",
-  description: "Internal preview for the fixed Canvas 2D game engine.",
+  description:
+    "Internal preview for the fixed Canvas 2D game engine: Catcher, Runner, Whack and Match.",
   robots: { index: false, follow: false },
 };
 

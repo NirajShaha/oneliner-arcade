@@ -1,4 +1,9 @@
-import type { CatcherGameSpec, RunnerGameSpec } from "./spec";
+import type {
+  CatcherGameSpec,
+  MatchGameSpec,
+  RunnerGameSpec,
+  WhackGameSpec,
+} from "./spec";
 
 /** Sample Catcher spec used by tests and the internal engine bench. */
 export const DEMO_CATCHER_SPEC: CatcherGameSpec = {
@@ -189,4 +194,150 @@ export const DEMO_RUNNER_SPEC: RunnerGameSpec = {
       points: 25,
     },
   ],
+};
+
+/** Sample Whack spec used by tests and the internal engine bench. */
+export const DEMO_WHACK_SPEC: WhackGameSpec = {
+  template: "whack",
+  title: "Whack the Monday Blues",
+  tagline: "Bop the pesky Monday tasks before they pile up.",
+  instructions: "Tap targets as they pop up. Never hit the Monday blues bomb.",
+  win_message: "Monday handled. Back to the weekend!",
+  lose_message: "The Monday pile won this round.",
+  palette: {
+    background: "#1B1224",
+    primary: "#FFD84D",
+    accent: "#FF5A36",
+    danger: "#FF4D6D",
+    text: "#F5F0E6",
+  },
+  player: {
+    shape: "circle",
+    color: "#FFD84D",
+    accent_color: "#FF5A36",
+    accessory: "crown",
+    expression: "determined",
+    label: "You",
+  },
+  round_duration_seconds: 30,
+  spawn_interval_ms: 750,
+  target_lifetime_ms: 1100,
+  lives: 3,
+  targets: [
+    {
+      name: "Email",
+      sprite: {
+        shape: "square",
+        color: "#8DD6FF",
+        accent_color: "#1E4E6B",
+        accessory: "hat",
+        expression: "surprised",
+      },
+      points: 10,
+    },
+    {
+      name: "Meeting",
+      sprite: {
+        shape: "blob",
+        color: "#FF8A5B",
+        accent_color: "#7A1E0C",
+        accessory: "sunglasses",
+        expression: "sleepy",
+      },
+      points: 15,
+    },
+    {
+      name: "Deadline",
+      sprite: {
+        shape: "diamond",
+        color: "#D4FF3F",
+        accent_color: "#2E4A00",
+        accessory: "antenna",
+        expression: "grin",
+      },
+      points: 20,
+    },
+  ],
+  bombs: [
+    {
+      name: "Blues Bomb",
+      sprite: {
+        shape: "circle",
+        color: "#FF4D6D",
+        accent_color: "#F5F0E6",
+        accessory: "none",
+        expression: "grin",
+      },
+    },
+  ],
+};
+
+/** Sample Match spec used by tests and the internal engine bench. */
+export const DEMO_MATCH_SPEC: MatchGameSpec = {
+  template: "match",
+  title: "Chai Memory Match",
+  tagline: "Flip cards and pair up every chai-time favourite.",
+  instructions: "Tap two cards to find matching pairs before the clock runs out.",
+  win_message: "Every pair found. Chai is on you!",
+  lose_message: "Time for another chai break.",
+  palette: {
+    background: "#141A14",
+    primary: "#D4FF3F",
+    accent: "#FFB347",
+    danger: "#FF4D6D",
+    text: "#F5F0E6",
+  },
+  player: {
+    shape: "circle",
+    color: "#D4FF3F",
+    accent_color: "#FF5A36",
+    accessory: "scarf",
+    expression: "happy",
+    label: "Chaiwala",
+  },
+  card_pairs: 4,
+  card_items: [
+    {
+      name: "Masala Chai",
+      sprite: {
+        shape: "circle",
+        color: "#E0A060",
+        accent_color: "#6B3A00",
+        accessory: "none",
+        expression: "happy",
+      },
+    },
+    {
+      name: "Samosa",
+      sprite: {
+        shape: "triangle",
+        color: "#F2B544",
+        accent_color: "#7A3E00",
+        accessory: "none",
+        expression: "grin",
+      },
+    },
+    {
+      name: "Biscuit",
+      sprite: {
+        shape: "square",
+        color: "#E8C88A",
+        accent_color: "#7A5520",
+        accessory: "none",
+        expression: "happy",
+      },
+    },
+    {
+      name: "Kettle",
+      sprite: {
+        shape: "blob",
+        color: "#8DD6FF",
+        accent_color: "#1E4E6B",
+        accessory: "antenna",
+        expression: "surprised",
+      },
+    },
+  ],
+  peek_ms: 1800,
+  time_limit_seconds: 60,
 };

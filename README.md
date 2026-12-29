@@ -4,14 +4,14 @@
 
 Project 3 portfolio build — Python/FastAPI backend + Next.js 16.5 / Tailwind v4 / shadcn frontend + AI connections with per-user encrypted keys, usage limits and an eval harness.
 
-> **Status:** Session 12 - API scaffold, PostgreSQL + Alembic, Next.js 16.5 + Tailwind v4 + shadcn, Better Auth (email/password + Google + GitHub), FastAPI JWKS JWT verification (`/api/me`), Next proxy protection, strict GameSpec schemas for 4 templates, playability simulator, prompt builder, deterministic mock provider, real provider adapters (OpenAI-compatible, Gemini, Anthropic, Command Code), schema-validation repair retry, encrypted per-user AI connections API (AES-256-GCM), masked keys, test connection, provider/model presets, server-side usage limits/alerts (usage events, limits CRUD, 80% alerts, atomic pre-call hard stop, usage summary), game generation/publish/share/tweak/remix APIs with unique slugs, the social loop (daily themes + submissions + votes, gallery filters + pagination, leaderboard, likes), an eval harness (32-case dataset, deterministic mock gate, safety checker, metrics + Markdown/JSON reports), the upgraded landing page (interactive hero prompt + playable live demo cabinet, marquee, bento, provider strip, live daily drop strip, responsive 375px+, reduced-motion support), and the **Canvas 2D engine with playable Catcher and Runner templates** (sprites, HUD, keyboard/touch, WebAudio, pause/game over, 76 web tests) are in place. Whack + Match templates, studio/UI pages and deployment come next (see [`PROGRESS.md`](PROGRESS.md)).
+> **Status:** Session 13 - API scaffold, PostgreSQL + Alembic, Next.js 16.5 + Tailwind v4 + shadcn, Better Auth (email/password + Google + GitHub), FastAPI JWKS JWT verification (`/api/me`), Next proxy protection, strict GameSpec schemas for 4 templates, playability simulator, prompt builder, deterministic mock provider, real provider adapters (OpenAI-compatible, Gemini, Anthropic, Command Code), schema-validation repair retry, encrypted per-user AI connections API (AES-256-GCM), masked keys, test connection, provider/model presets, server-side usage limits/alerts (usage events, limits CRUD, 80% alerts, atomic pre-call hard stop, usage summary), game generation/publish/share/tweak/remix APIs with unique slugs, the social loop (daily themes + submissions + votes, gallery filters + pagination, leaderboard, likes), an eval harness (32-case dataset, deterministic mock gate, safety checker, metrics + Markdown/JSON reports), the upgraded landing page (interactive hero prompt + playable live demo cabinet, marquee, bento, provider strip, live daily drop strip, responsive 375px+, reduced-motion support), and the **Canvas 2D engine with all four templates playable — Catcher, Runner, Whack and Match — plus a client-side 1200×630 PNG share card generator** (sprites, HUD, keyboard/touch, WebAudio, pause/game over, 128 web tests) are in place. Studio/UI pages and deployment come next (see [`PROGRESS.md`](PROGRESS.md)).
 
 ## Stack
 
 - **API:** Python 3.15, `uv`, FastAPI, Pydantic v2, `pydantic-settings`, httpx, structlog
 - **Database:** PostgreSQL 17 (Docker Compose locally), SQLAlchemy 2 async + asyncpg, Alembic migrations
 - **Frontend:** Next.js 16.5 App Router, React 19, Tailwind CSS v4, shadcn/ui, Lucide icons, Sonner
-- **Game engine:** fixed Canvas 2D engine (480×360 logical playfield) with pure simulation/render layers, procedural sprites, WebAudio synth and keyboard/touch controls; tested with `bun test` + Testing Library + Happy DOM
+- **Game engine:** fixed Canvas 2D engine (480×360 logical playfield) with 4 templates (Catcher, Runner, Whack, Match), pure simulation/render layers, procedural sprites, WebAudio synth, keyboard/touch controls and a client-side 1200×630 PNG share card generator; tested with `bun test` + Testing Library + Happy DOM
 - **App auth:** Better Auth 1.7 — email/password, Google, GitHub; Drizzle auth schema in the Postgres `auth` schema; JWT plugin (EdDSA keys + JWKS) for FastAPI
 - **AI providers (BYOK):** OpenAI, Gemini, Anthropic Claude, OpenRouter, OpenCode, Command Code, Cloudflare Workers AI, NVIDIA NIM, custom OpenAI-compatible; keys encrypted per user with AES-256-GCM
 - **Usage controls:** per-user monthly token limit, daily/monthly generation limits, alert threshold (default 80%), 80% alerts, atomic pre-call hard stop, usage events and summary (`UTC` day/month periods)
@@ -30,7 +30,7 @@ flowchart LR
   API --> EV[Evals CLI/CI]
 ```
 
-Key decisions are recorded in [`docs/adr/0001-architecture.md`](docs/adr/0001-architecture.md) and [`docs/adr/0002-canvas-engine.md`](docs/adr/0002-canvas-engine.md).
+Key decisions are recorded in [`docs/adr/0001-architecture.md`](docs/adr/0001-architecture.md), [`docs/adr/0002-canvas-engine.md`](docs/adr/0002-canvas-engine.md) and [`docs/adr/0003-share-card.md`](docs/adr/0003-share-card.md).
 
 ## Quick start (API + web)
 
@@ -286,30 +286,34 @@ The landing at `web/src/app/page.tsx` is composed of server-rendered editorial s
 
 No new automated web tests were added this session (Playwright E2E lands in Session 16); `bun run lint`, `bun run typecheck` and `bun run build` pass, and the API test totals are unchanged.
 
-### Canvas engine: Catcher and Runner (Session 12)
+### Canvas engine: Catcher, Runner, Whack and Match + share card (Sessions 12–13)
 
 The fixed engine lives under `web/src/game/` with a React shell in `web/src/components/game/`:
 
 | File | Role |
 |---|---|
 | `src/game/spec.ts` | TypeScript mirror of the Python `GameSpec` union (4 templates, enums, palette, sprites) |
-| `src/game/simulation.ts` | Pure state machines for Catcher and Runner: movement, gravity/jump, slide, spawns, hits, collectibles, effects (`points`/`life`/`slow`/`bonus`), timers, wins/losses, HUD, seeded PRNG, typed events |
+| `src/game/simulation.ts` | Pure state machines for all four templates. Catcher: movement, falls, catch zone, `points`/`life`/`slow`/`bonus`, lives. Runner: jump/slide physics, obstacles, collectibles, invulnerability. Whack: 3×3 slot grid, timed pop-ups on free slots, 22% bomb chance, tap/key/cursor hits, bombs cost a life, round timer. Match: seeded shuffle of two cards per pair, `peek_ms` preview, 750 ms mismatch hold, 100 points per pair, all-pairs win / time-limit loss. Shared: HUD, seeded PRNG, typed events, geometry/hit-test helpers |
 | `src/game/sprites.ts` | Procedural canvas sprites: 6 shapes × 5 expressions × 6 accessories + optional label, drawn from validated hex colors |
-| `src/game/render.ts` | Catcher and Runner scenes (sky, parallax skyline/dunes, stars, basket, hazards, collectibles, shadows, slow tint) — read-only on state |
-| `src/game/audio.ts` | Zero-asset WebAudio synth: catch/bad/jump/slide/collect/win/lose/click envelopes, lazy unlock on user gesture, mute, safe no-op when AudioContext is unavailable |
-| `src/components/game/game-player.tsx` | Client player shell: DPR-scaled canvas (480×360 logical space), rAF loop with delta clamp, DOM HUD (score/time/lives/progress/slow badge), ready/paused/win/lose overlays, keyboard + pointer drag + hold buttons, mute/pause controls, `onGameEnd` callback |
+| `src/game/render.ts` | Read-only scenes: Catcher sky/basket, Runner parallax, Whack grid/holes/cursor/timer bars, Match card grid with `1L` backs, peek reveal, sprites, labels, check marks, cursor ring |
+| `src/game/audio.ts` | Zero-asset WebAudio synth: catch/bad/jump/slide/collect/whack/bomb/flip/match/mismatch/peek/win/lose/click envelopes, lazy unlock on user gesture, mute, safe no-op when AudioContext is unavailable |
+| `src/game/share-card.ts` | Client-side 1200×630 PNG share card: `renderShareCard`, `createShareCardCanvas`, `downloadShareCard`, slug filename, wrapped title/tagline, outcome/score pill, player + featured sprites (ADR-0003) |
+| `src/components/game/game-player.tsx` | Client player shell: DPR-scaled canvas (480×360 logical space), rAF loop with delta clamp, DOM HUD (score/time/lives or pairs/progress/slow or peek badge), ready/paused/win/lose overlays, template-specific input, mute/pause/share-card controls, `onGameEnd` callback |
 
-**Controls:** Catcher moves with Arrow/A-D or dragging the canvas, plus hold LEFT/RIGHT buttons; Runner jumps with Space/↑/W or tap/click or JUMP button, slides with ↓/S or SLIDE button. `P`/Escape toggles pause. Pressing Space on a ready or finished round starts a new one.
+**Controls:** Catcher moves with Arrow/A-D or dragging the canvas, plus hold LEFT/RIGHT buttons; Runner jumps with Space/↑/W, tap/click or JUMP, slides with ↓/S or SLIDE; Whack taps a pop-up, presses `1`–`9` directly, or moves a cursor ring with arrows/WASD and whacks with Space/Enter; Match taps two cards, or moves a cursor with arrows/WASD and flips with Space/Enter. `P`/Escape toggles pause; Space/Enter starts a ready or finished round. All four templates have tap/click, keyboard and hold-button/pointer support where relevant.
 
-**Engine bench:** `/engine` (`web/src/app/engine/page.tsx` + `components/game/engine-bench.tsx`) is a `noindex` preview with the sample specs in `src/game/demo-specs.ts` so Catcher and Runner can be played before the `/play` studio arrives in Session 14. Whack and Match show a clear "arrives in the next build" card for now.
+**Share card:** `Download share card` in the player header (or `Share card` on win/lose) renders a 1200×630 PNG from the game's palette, title, tagline, template, player sprite and up to two featured sprites, then downloads it as `<title-slug>-oneliner-arcade-card.png`. The outcome pill shows round cleared/over with score, current score while playing/paused, or "Playable in your browser" when ready. No server upload or external assets.
 
-**Automated tests (76 passing):** `bun test` with a Happy DOM preload (`bunfig.toml`, `src/test/register-dom.ts`, `src/test/setup.ts`) covers:
-- `simulation.test.ts` — seeded RNG, lifecycles, input/clamping, spawns, every Catcher effect and outcome, Runner jump/slide physics, obstacle hit rules, invulnerability, collectibles, win/lose, HUD;
-- `render.test.ts` — all sprite shapes/accessories/expressions, rotation/alpha/labels, scene draw calls, parallax change, slow tint, state immutability, mismatched-state fallback using a recording fake 2D context;
-- `audio.test.ts` — WebAudio envelope scheduling, lazy unlock, mute, dispose, missing/broken AudioContext and node failures;
-- `game-player.test.tsx` — ready screens, placeholder templates, Play/pause/resume/restart via keyboard and buttons, held buttons, canvas drag, Runner jump/slide/tap, win/lose overlays + `onGameEnd`, mute, spec-change reset, unmount cleanup and window blur.
+**Engine bench:** `/engine` (`web/src/app/engine/page.tsx` + `components/game/engine-bench.tsx`) is a `noindex` preview with sample specs for all four templates in `src/game/demo-specs.ts` so every template can be played before the `/play` studio arrives in Session 14.
 
-**Browser verification (Brave/Chromium, 29 Dec 2026):** against the standalone production build at 1440×900 and 375×812 (`mobile:false`) — Catcher and Runner render and run; HUD decreased; Catcher basket moved under held ArrowLeft and caught items; Runner player bounding box moved up on ArrowUp (y 248 → 176 world units) and landed back; loss overlay appeared with "Out of lives" + Play again; pause/resume overlay worked; no horizontal overflow on mobile (`scrollWidth === clientWidth`), canvas fits 375px layout; no app console errors (only the pre-existing missing `favicon.ico` 404). Screenshots: [`docs/screenshots/engine-catcher.png`](docs/screenshots/engine-catcher.png), [`docs/screenshots/engine-runner.png`](docs/screenshots/engine-runner.png). Because the agent browser throttles `requestAnimationFrame`, the interactive checks temporarily replaced `requestAnimationFrame` with a 16 ms timer in the page; the component tests use a fully controlled rAF queue.
+**Automated tests (128 passing across 5 files):** `bun test` with a Happy DOM preload (`bunfig.toml`, `src/test/register-dom.ts`, `src/test/setup.ts`) covers:
+- `simulation.test.ts` — seeded RNG, lifecycles, input/clamping, Catcher effects/outcomes, Runner physics/obstacles/collectibles, Whack geometry/spawns/caps/expiry/targets/bombs/cursor/win/HUD, Match shuffle/layout/peek/matches/mismatches/win/timeout/cursor/HUD;
+- `render.test.ts` — sprites, Catcher/Runner scenes, Whack grid/entities/cursor/immutability, Match face-down/peek/matched/16-card layouts, render dispatch and fallback with a recording fake 2D context;
+- `share-card.test.ts` — filename slugs, text wrapping/ellipsis, 1200×630 render across all templates and states, optional arrays, `toBlob` download via temporary anchor, data-URL fallback, unavailable-canvas error;
+- `audio.test.ts` — WebAudio envelope scheduling, lazy unlock, mute, dispose, new Whack/Match tones, missing/broken AudioContext and node failures;
+- `game-player.test.tsx` — ready screens, unknown-template fallback, Play/pause/resume/restart via keys and buttons, Catcher drag/held buttons, Runner jump/slide/tap, Whack tap/bomb loss/keyboard 1–9/arrows+Space/round win, Match peek/click flips/mismatch hold/win/keyboard/timeout, share-card download, mute, spec-change reset, unmount cleanup and blur.
+
+**Browser verification (Brave/Chromium, 29 Dec 2026):** against the standalone production build at 1440×900 and 375×812 (`mobile:false`) — Catcher/Runner from Session 12 rechecked; Whack target tap scored 0020 and its timer ticked (bomb loss, round win and keyboard paths verified in component tests); Match peek badge appeared only while playing, clicking a matching pair scored 0100, a mismatched pair left the score at 0100, and all pairs cleared for 0400 with "Round cleared" + Final score 400; share card download produced a 130,802-byte PNG (`image/png`, PNG signature, 1200×630) named `chai-memory-match-oneliner-arcade-card.png` and was previewed to confirm the layout; mobile 375px had no horizontal overflow for all four tabs (`scrollWidth === clientWidth`), canvas 299px wide, 4-tab switcher fits one row; no app console errors (only the pre-existing missing `favicon.ico` 404). Screenshots: [`docs/screenshots/engine-catcher.png`](docs/screenshots/engine-catcher.png), [`docs/screenshots/engine-runner.png`](docs/screenshots/engine-runner.png), [`docs/screenshots/engine-whack.png`](docs/screenshots/engine-whack.png), [`docs/screenshots/engine-match.png`](docs/screenshots/engine-match.png), [`docs/screenshots/share-card.png`](docs/screenshots/share-card.png). Because the agent browser throttles `requestAnimationFrame`, interactive checks temporarily replaced `requestAnimationFrame` with a 16 ms timer in the page; component tests use a fully controlled rAF queue.
 
 ## Checks
 
@@ -325,7 +329,7 @@ uv run pytest
 cd ..\web
 bun run lint
 bun run typecheck
-bun run test        # 76 engine + component tests (bun test, Happy DOM)
+bun run test        # 128 engine + component tests (bun test, Happy DOM)
 bun run build
 ```
 
@@ -394,4 +398,5 @@ More variables (token encryption, provider settings, usage limits) are added in 
 - [`PROGRESS.md`](PROGRESS.md) — milestone checklist and session log
 - [`AGENTS.md`](AGENTS.md) — repo conventions for contributors/agents
 - [`docs/adr/0001-architecture.md`](docs/adr/0001-architecture.md) - architecture decisions
-- [`docs/adr/0002-canvas-engine.md`](docs/adr/0002-canvas-engine.md) - fixed Canvas 2D engine design
+- [`docs/adr/0002-canvas-engine.md`](docs/adr/0002-canvas-engine.md) - fixed Canvas 2D engine design (all 4 templates)
+- [`docs/adr/0003-share-card.md`](docs/adr/0003-share-card.md) - client-side 1200×630 PNG share card

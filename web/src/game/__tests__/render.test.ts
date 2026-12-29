@@ -1,15 +1,30 @@
 import { describe, expect, test } from "bun:test";
 
 import { createFakeCanvasContext } from "@/test/fake-canvas";
-import { DEMO_CATCHER_SPEC, DEMO_RUNNER_SPEC } from "../demo-specs";
-import { renderCatcher, renderGame, renderRunner, withAlpha } from "../render";
+import {
+  DEMO_CATCHER_SPEC,
+  DEMO_MATCH_SPEC,
+  DEMO_RUNNER_SPEC,
+  DEMO_WHACK_SPEC,
+} from "../demo-specs";
+import {
+  renderCatcher,
+  renderGame,
+  renderMatch,
+  renderRunner,
+  renderWhack,
+  withAlpha,
+} from "../render";
 import {
   GROUND_Y,
   PLAYER_X,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   createCatcherState,
+  createMatchState,
   createRunnerState,
+  createWhackState,
+  whackSlotCenter,
 } from "../simulation";
 import type {
   SpriteAccessory,
@@ -368,6 +383,142 @@ describe("renderRunner", () => {
   });
 });
 
+describe("renderWhack", () => {
+  function makeState() {
+    const state = createWhackState(DEMO_WHACK_SPEC, () => 0.5);
+    state.status = "playing";
+    state.elapsedMs = 0;
+    state.cursor = 4;
+    state.entities = [
+      {
+        id: 1,
+        slot: 0,
+        kind: "target",
+        targetIndex: 0,
+        bombIndex: 0,
+        remainingMs: 550,
+        wobble: 0,
+      },
+      {
+        id: 2,
+        slot: 4,
+        kind: "bomb",
+        targetIndex: 0,
+        bombIndex: 0,
+        remainingMs: 275,
+        wobble: 0,
+      },
+    ];
+    return state;
+  }
+
+  test("draws grid holes, slot numbers, cursor, entities with labels and mascot", () => {
+    const state = makeState();
+    const before = JSON.stringify(state);
+    const fake = createFakeCanvasContext();
+    renderWhack(fake.ctx, DEMO_WHACK_SPEC, state);
+    expect(JSON.stringify(state)).toBe(before);
+
+    expect(fake.gradientStops.map((stop) => stop.color)).toEqual([
+      withAlpha(DEMO_WHACK_SPEC.palette.background, 0),
+      withAlpha(DEMO_WHACK_SPEC.palette.accent, 0.16),
+    ]);
+    expect(fake.calls.filter((call) => call.name === "ellipse")).toHaveLength(9);
+    expect(fake.calls.filter((call) => call.name === "quadraticCurveTo").length).toBeGreaterThan(0);
+
+    const labels = fake.textCalls.map((call) => call.text);
+    for (let slot = 1; slot <= 9; slot += 1) expect(labels).toContain(String(slot));
+    expect(labels).toContain("Email");
+    expect(labels).toContain("Blues Bomb");
+
+    const slot0 = whackSlotCenter(0);
+    expect(fake.translateCalls).toContainEqual([slot0.x, slot0.y - 6]);
+    expect(fake.translateCalls).toContainEqual([28, 336]);
+    // Remaining time bars: one backing bar + one fill per entity.
+    expect(fake.calls.filter((call) => call.name === "fillRect").length).toBeGreaterThanOrEqual(4);
+  });
+
+  test("draws an empty grid without active entities", () => {
+    const state = createWhackState(DEMO_WHACK_SPEC, () => 0.5);
+    const fake = createFakeCanvasContext();
+    renderWhack(fake.ctx, DEMO_WHACK_SPEC, state);
+    expect(fake.calls.filter((call) => call.name === "ellipse")).toHaveLength(9);
+    expect(fake.textCalls.some((call) => call.text === "Email")).toBe(false);
+    expect(fake.translateCalls).toHaveLength(1);
+  });
+});
+
+describe("renderMatch", () => {
+  test("draws face-down card backs with 1L monograms when ready", () => {
+    const state = createMatchState(DEMO_MATCH_SPEC, () => 0.5);
+    const before = JSON.stringify(state);
+    const fake = createFakeCanvasContext();
+    renderMatch(fake.ctx, DEMO_MATCH_SPEC, state);
+    expect(JSON.stringify(state)).toBe(before);
+
+    const backCalls = fake.textCalls.filter((call) => call.text === "1L");
+    expect(backCalls).toHaveLength(8);
+    for (const name of DEMO_MATCH_SPEC.card_items) {
+      expect(fake.textCalls.some((call) => call.text === name.name)).toBe(false);
+    }
+    expect(fake.calls.filter((call) => call.name === "quadraticCurveTo").length).toBeGreaterThan(0);
+  });
+
+  test("peek reveals every card face with its sprite and name", () => {
+    const state = createMatchState(DEMO_MATCH_SPEC, () => 0.5);
+    state.status = "playing";
+    state.peekRemainingMs = 1200;
+    const before = JSON.stringify(state);
+    const fake = createFakeCanvasContext();
+    renderMatch(fake.ctx, DEMO_MATCH_SPEC, state);
+    expect(JSON.stringify(state)).toBe(before);
+
+    expect(fake.textCalls.some((call) => call.text === "1L")).toBe(false);
+    for (const item of DEMO_MATCH_SPEC.card_items) {
+      expect(fake.textCalls.filter((call) => call.text === item.name).length).toBe(2);
+    }
+    // 8 card sprites + mascot sprite translate calls (glows use arcs).
+    expect(fake.translateCalls).toHaveLength(9);
+  });
+
+  test("matched cards stay face up with a check mark while others stay hidden", () => {
+    const state = createMatchState(DEMO_MATCH_SPEC, () => 0.5);
+    state.status = "playing";
+    state.peekRemainingMs = 0;
+    state.cursor = 1;
+    const first = state.cards.find((card) => card.itemIndex === 0)!;
+    const second = state.cards.filter((card) => card.itemIndex === 0)[1]!;
+    first.matched = true;
+    first.faceUp = true;
+    second.matched = true;
+    second.faceUp = true;
+    const matchedName = DEMO_MATCH_SPEC.card_items[0]!.name;
+
+    const fake = createFakeCanvasContext();
+    renderMatch(fake.ctx, DEMO_MATCH_SPEC, state);
+    expect(fake.textCalls.filter((call) => call.text === matchedName)).toHaveLength(2);
+    expect(fake.textCalls.filter((call) => call.text === "1L")).toHaveLength(6);
+    // Matched cards draw a check mark circle on top of the ring/sprites.
+    const arcCount = fake.calls.filter((call) => call.name === "arc").length;
+    expect(arcCount).toBeGreaterThan(10);
+    expect(fake.translateCalls.at(-1)).toEqual([24, 340]);
+  });
+
+  test("renders all 16 cards for eight pairs without leaving the playfield", () => {
+    const spec = { ...DEMO_MATCH_SPEC, card_pairs: 8, card_items: Array.from({ length: 8 }, (_, index) => ({
+      name: `Card ${index + 1}`,
+      sprite: DEMO_MATCH_SPEC.card_items[0]!.sprite,
+    })) };
+    const state = createMatchState(spec, () => 0.5);
+    state.status = "playing";
+    state.peekRemainingMs = 1000;
+    const fake = createFakeCanvasContext();
+    expect(() => renderMatch(fake.ctx, spec, state)).not.toThrow();
+    expect(fake.textCalls.some((call) => call.text === "Card 8")).toBe(true);
+    expect(fake.calls.filter((call) => call.name === "ellipse")).toHaveLength(0);
+  });
+});
+
 describe("renderGame", () => {
   test("clears the frame and dispatches to the matching renderer", () => {
     const catcherState = createCatcherState(DEMO_CATCHER_SPEC, () => 0.5);
@@ -387,6 +538,22 @@ describe("renderGame", () => {
     expect(runnerFake.calls[0]?.name).toBe("clearRect");
     expect(runnerFake.gradientStops[0]?.color).toBe(
       withAlpha(DEMO_RUNNER_SPEC.palette.background, 0),
+    );
+
+    const whackState = createWhackState(DEMO_WHACK_SPEC, () => 0.5);
+    const whackFake = createFakeCanvasContext();
+    renderGame(whackFake.ctx, DEMO_WHACK_SPEC, whackState);
+    expect(whackFake.calls[0]?.name).toBe("clearRect");
+    expect(whackFake.gradientStops[0]?.color).toBe(
+      withAlpha(DEMO_WHACK_SPEC.palette.background, 0),
+    );
+
+    const matchState = createMatchState(DEMO_MATCH_SPEC, () => 0.5);
+    const matchFake = createFakeCanvasContext();
+    renderGame(matchFake.ctx, DEMO_MATCH_SPEC, matchState);
+    expect(matchFake.calls[0]?.name).toBe("clearRect");
+    expect(matchFake.gradientStops[0]?.color).toBe(
+      withAlpha(DEMO_MATCH_SPEC.palette.background, 0),
     );
   });
 
