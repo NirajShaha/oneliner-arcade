@@ -4,13 +4,14 @@
 
 Project 3 portfolio build — Python/FastAPI backend + Next.js 16.5 / Tailwind v4 / shadcn frontend + AI connections with per-user encrypted keys, usage limits and an eval harness.
 
-> **Status:** Session 11 — API scaffold, PostgreSQL + Alembic, Next.js 16.5 + Tailwind v4 + shadcn, Better Auth (email/password + Google + GitHub), FastAPI JWKS JWT verification (`/api/me`), Next proxy protection, strict GameSpec schemas for 4 templates, playability simulator, prompt builder, deterministic mock provider, real provider adapters (OpenAI-compatible, Gemini, Anthropic, Command Code), schema-validation repair retry, encrypted per-user AI connections API (AES-256-GCM), masked keys, test connection, provider/model presets, server-side usage limits/alerts (usage events, limits CRUD, 80% alerts, atomic pre-call hard stop, usage summary), game generation/publish/share/tweak/remix APIs with unique slugs, the social loop (daily themes + submissions + votes, gallery filters + pagination, leaderboard, likes), an eval harness (32-case dataset, deterministic mock gate, safety checker, metrics + Markdown/JSON reports), and the upgraded landing page (interactive hero prompt + playable live demo cabinet, marquee, bento, provider strip, live daily drop strip, responsive 375px+, reduced-motion support) are in place. Canvas game engine, studio/UI pages and deployment come next (see [`PROGRESS.md`](PROGRESS.md)).
+> **Status:** Session 12 - API scaffold, PostgreSQL + Alembic, Next.js 16.5 + Tailwind v4 + shadcn, Better Auth (email/password + Google + GitHub), FastAPI JWKS JWT verification (`/api/me`), Next proxy protection, strict GameSpec schemas for 4 templates, playability simulator, prompt builder, deterministic mock provider, real provider adapters (OpenAI-compatible, Gemini, Anthropic, Command Code), schema-validation repair retry, encrypted per-user AI connections API (AES-256-GCM), masked keys, test connection, provider/model presets, server-side usage limits/alerts (usage events, limits CRUD, 80% alerts, atomic pre-call hard stop, usage summary), game generation/publish/share/tweak/remix APIs with unique slugs, the social loop (daily themes + submissions + votes, gallery filters + pagination, leaderboard, likes), an eval harness (32-case dataset, deterministic mock gate, safety checker, metrics + Markdown/JSON reports), the upgraded landing page (interactive hero prompt + playable live demo cabinet, marquee, bento, provider strip, live daily drop strip, responsive 375px+, reduced-motion support), and the **Canvas 2D engine with playable Catcher and Runner templates** (sprites, HUD, keyboard/touch, WebAudio, pause/game over, 76 web tests) are in place. Whack + Match templates, studio/UI pages and deployment come next (see [`PROGRESS.md`](PROGRESS.md)).
 
 ## Stack
 
 - **API:** Python 3.15, `uv`, FastAPI, Pydantic v2, `pydantic-settings`, httpx, structlog
 - **Database:** PostgreSQL 17 (Docker Compose locally), SQLAlchemy 2 async + asyncpg, Alembic migrations
 - **Frontend:** Next.js 16.5 App Router, React 19, Tailwind CSS v4, shadcn/ui, Lucide icons, Sonner
+- **Game engine:** fixed Canvas 2D engine (480×360 logical playfield) with pure simulation/render layers, procedural sprites, WebAudio synth and keyboard/touch controls; tested with `bun test` + Testing Library + Happy DOM
 - **App auth:** Better Auth 1.7 — email/password, Google, GitHub; Drizzle auth schema in the Postgres `auth` schema; JWT plugin (EdDSA keys + JWKS) for FastAPI
 - **AI providers (BYOK):** OpenAI, Gemini, Anthropic Claude, OpenRouter, OpenCode, Command Code, Cloudflare Workers AI, NVIDIA NIM, custom OpenAI-compatible; keys encrypted per user with AES-256-GCM
 - **Usage controls:** per-user monthly token limit, daily/monthly generation limits, alert threshold (default 80%), 80% alerts, atomic pre-call hard stop, usage events and summary (`UTC` day/month periods)
@@ -29,7 +30,7 @@ flowchart LR
   API --> EV[Evals CLI/CI]
 ```
 
-Key decisions are recorded in [`docs/adr/0001-architecture.md`](docs/adr/0001-architecture.md).
+Key decisions are recorded in [`docs/adr/0001-architecture.md`](docs/adr/0001-architecture.md) and [`docs/adr/0002-canvas-engine.md`](docs/adr/0002-canvas-engine.md).
 
 ## Quick start (API + web)
 
@@ -285,6 +286,31 @@ The landing at `web/src/app/page.tsx` is composed of server-rendered editorial s
 
 No new automated web tests were added this session (Playwright E2E lands in Session 16); `bun run lint`, `bun run typecheck` and `bun run build` pass, and the API test totals are unchanged.
 
+### Canvas engine: Catcher and Runner (Session 12)
+
+The fixed engine lives under `web/src/game/` with a React shell in `web/src/components/game/`:
+
+| File | Role |
+|---|---|
+| `src/game/spec.ts` | TypeScript mirror of the Python `GameSpec` union (4 templates, enums, palette, sprites) |
+| `src/game/simulation.ts` | Pure state machines for Catcher and Runner: movement, gravity/jump, slide, spawns, hits, collectibles, effects (`points`/`life`/`slow`/`bonus`), timers, wins/losses, HUD, seeded PRNG, typed events |
+| `src/game/sprites.ts` | Procedural canvas sprites: 6 shapes × 5 expressions × 6 accessories + optional label, drawn from validated hex colors |
+| `src/game/render.ts` | Catcher and Runner scenes (sky, parallax skyline/dunes, stars, basket, hazards, collectibles, shadows, slow tint) — read-only on state |
+| `src/game/audio.ts` | Zero-asset WebAudio synth: catch/bad/jump/slide/collect/win/lose/click envelopes, lazy unlock on user gesture, mute, safe no-op when AudioContext is unavailable |
+| `src/components/game/game-player.tsx` | Client player shell: DPR-scaled canvas (480×360 logical space), rAF loop with delta clamp, DOM HUD (score/time/lives/progress/slow badge), ready/paused/win/lose overlays, keyboard + pointer drag + hold buttons, mute/pause controls, `onGameEnd` callback |
+
+**Controls:** Catcher moves with Arrow/A-D or dragging the canvas, plus hold LEFT/RIGHT buttons; Runner jumps with Space/↑/W or tap/click or JUMP button, slides with ↓/S or SLIDE button. `P`/Escape toggles pause. Pressing Space on a ready or finished round starts a new one.
+
+**Engine bench:** `/engine` (`web/src/app/engine/page.tsx` + `components/game/engine-bench.tsx`) is a `noindex` preview with the sample specs in `src/game/demo-specs.ts` so Catcher and Runner can be played before the `/play` studio arrives in Session 14. Whack and Match show a clear "arrives in the next build" card for now.
+
+**Automated tests (76 passing):** `bun test` with a Happy DOM preload (`bunfig.toml`, `src/test/register-dom.ts`, `src/test/setup.ts`) covers:
+- `simulation.test.ts` — seeded RNG, lifecycles, input/clamping, spawns, every Catcher effect and outcome, Runner jump/slide physics, obstacle hit rules, invulnerability, collectibles, win/lose, HUD;
+- `render.test.ts` — all sprite shapes/accessories/expressions, rotation/alpha/labels, scene draw calls, parallax change, slow tint, state immutability, mismatched-state fallback using a recording fake 2D context;
+- `audio.test.ts` — WebAudio envelope scheduling, lazy unlock, mute, dispose, missing/broken AudioContext and node failures;
+- `game-player.test.tsx` — ready screens, placeholder templates, Play/pause/resume/restart via keyboard and buttons, held buttons, canvas drag, Runner jump/slide/tap, win/lose overlays + `onGameEnd`, mute, spec-change reset, unmount cleanup and window blur.
+
+**Browser verification (Brave/Chromium, 29 Dec 2026):** against the standalone production build at 1440×900 and 375×812 (`mobile:false`) — Catcher and Runner render and run; HUD decreased; Catcher basket moved under held ArrowLeft and caught items; Runner player bounding box moved up on ArrowUp (y 248 → 176 world units) and landed back; loss overlay appeared with "Out of lives" + Play again; pause/resume overlay worked; no horizontal overflow on mobile (`scrollWidth === clientWidth`), canvas fits 375px layout; no app console errors (only the pre-existing missing `favicon.ico` 404). Screenshots: [`docs/screenshots/engine-catcher.png`](docs/screenshots/engine-catcher.png), [`docs/screenshots/engine-runner.png`](docs/screenshots/engine-runner.png). Because the agent browser throttles `requestAnimationFrame`, the interactive checks temporarily replaced `requestAnimationFrame` with a 16 ms timer in the page; the component tests use a fully controlled rAF queue.
+
 ## Checks
 
 ```powershell
@@ -299,6 +325,7 @@ uv run pytest
 cd ..\web
 bun run lint
 bun run typecheck
+bun run test        # 76 engine + component tests (bun test, Happy DOM)
 bun run build
 ```
 
@@ -330,7 +357,7 @@ That additionally calls `GET /api/me` with the minted JWT (expects `200` + same 
 
 CI runs two jobs against Postgres 17 services:
 - **API:** ruff, mypy (`app tests evals`), `alembic upgrade head`, pytest with `RUN_DB_TESTS=1` (264 unit tests incl. auth edge cases, GameSpec validation, simulator, prompt builder, mock provider, provider contract tests, repair retry, encryption, connections API, usage limits/events/alerts, games generate/publish/share/tweak/remix, daily themes/votes/gallery/leaderboard/likes, safety checker + eval harness + committed baseline + 7 Postgres tests = 271), then the offline eval gate (`uv run python -m evals.run --provider mock ...`).
-- **Web:** `bun install --frozen-lockfile`, lint, typecheck, Drizzle migrate, build, standalone server + `bun run auth:smoke` (incl. Next proxy and JWKS checks).
+- **Web:** `bun install --frozen-lockfile`, lint, typecheck, `bun run test` (engine + component tests), Drizzle migrate, build, standalone server + `bun run auth:smoke` (incl. Next proxy and JWKS checks).
 - **Secret scan:** gitleaks on full history.
 
 ## Environment variables
@@ -366,4 +393,5 @@ More variables (token encryption, provider settings, usage limits) are added in 
 
 - [`PROGRESS.md`](PROGRESS.md) — milestone checklist and session log
 - [`AGENTS.md`](AGENTS.md) — repo conventions for contributors/agents
-- [`docs/adr/0001-architecture.md`](docs/adr/0001-architecture.md) — architecture decisions
+- [`docs/adr/0001-architecture.md`](docs/adr/0001-architecture.md) - architecture decisions
+- [`docs/adr/0002-canvas-engine.md`](docs/adr/0002-canvas-engine.md) - fixed Canvas 2D engine design
