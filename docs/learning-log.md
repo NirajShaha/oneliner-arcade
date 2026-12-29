@@ -9,4 +9,5 @@
   - FastAPI 0.170 + Starlette 1.11's `TestClient` warned about `httpx` deprecation and asked for `httpx2`; adding `httpx2` as a dev dependency removed the warning.
   - Ruff needed `known-first-party = ["app"]` so local imports sort after third-party imports.
   - `pydantic-settings` reads `GIT_SHA`/`APP_ENV` from env; tests pass `_env_file=None` so a local `.env` never affects test results.
+  - On the very first push to a new `main` branch, `gitleaks-action@v3` tried to scan `root^..tip` and failed because the root commit has no parent. Subsequent push/PR runs scan a valid commit range; the initial root commit itself contained only scaffold files and passed the local gitleaks scan.
 - **Revision question:** Why does the FastAPI service not need login/password tables, and what does it verify instead? *Because Better Auth owns login and sessions in Next.js; FastAPI verifies the short-lived JWT against Better Auth's JWKS (signature, issuer, audience, expiry) and uses `sub` as the user id.*
