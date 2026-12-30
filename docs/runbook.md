@@ -169,7 +169,7 @@ First request after 15 min idle may need ~30-60 s while Render wakes; Neon free 
 - Web logs go to stdout (Next errors/startup). Browser CSP violations appear as console errors/`securitypolicyviolation`; Playwright fails E2E if any CSP violation happens.
 - **Hosted:** Render dashboard `oneliner-arcade-api` logs/events (build, deploy, runtime; structured JSON API logs; no bodies/prompts/headers), Vercel project `oneliner-arcade` deployment + function logs, GitHub Actions `Deploy` run logs (poll output shows only `/healthz` and `/api/health` JSON), and Neon console monitoring/query stats. No Sentry/uptime monitor is configured for this project; the Deploy workflow is deploy-time verification, not continuous monitoring.
 - `/api/health` (web) returns `{ "status": "ok", "commit": "<sha>" }` and is the deploy commit probe; API `/healthz` returns `version` = Render `RENDER_GIT_COMMIT` (via `GIT_SHA`).
-- Provider errors are normalized to safe messages/codes (`auth_error`, `config_error`, `bad_request`, `rate_limited`, `timeout`, `upstream_unavailable`, `not_found`, etc.); never echo raw upstream bodies in incident notes.
+- Provider errors are normalized to safe messages/codes (`auth_error`, `billing_error` for HTTP 402, `config_error`, `bad_request`, `rate_limited`, `timeout`, `upstream_unavailable`, `not_found`, etc.); never echo raw upstream bodies in incident notes. OpenCode's API endpoint is pay-as-you-go for external clients: HTTP 402 means the OpenCode Console account has no credits/active billing plan (free models/Go are for OpenCode's own clients; Go requires a coding-agent user agent + session ID). Add credits or use a different provider.
 
 ## 6. Incident playbooks
 
@@ -189,7 +189,7 @@ First request after 15 min idle may need ~30-60 s while Render wakes; Neon free 
 ### Generation fails in `/play`
 - `429 usage_limit_reached` with `blocked` metrics: user reached a limit in UTC period. Check `/api/usage/summary` or dashboard; `PUT /api/usage/limits` / DELETE to raise/clear; limits are enforced before decrypting the key or calling provider.
 - `409` connection/key decryption: re-save the connection (master key changed/corrupt row).
-- `400 auth_error/config_error/bad_request/not_found`: wrong key, wrong model id, unsupported base URL/account id. Fix connection config; `POST /api/connections/{id}/test` uses a 16-token request.
+- `400 auth_error/config_error/bad_request/not_found/billing_error`: wrong key, wrong model id, unsupported base URL/account id, or provider account needs credits/billing (HTTP 402). Fix connection config or top up the provider; `POST /api/connections/{id}/test` uses a 16-token JSON request.
 - `502 upstream_unavailable/timeout`: provider down/rate limited; retry later or switch model/provider.
 - `422 generation_failed`: model output failed validation/playability after one repair retry — safe to retry; details list errors (no raw key).
 - `422` prompt validation: idea must be 3-500 chars after whitespace cleanup.
@@ -247,7 +247,7 @@ Secrets: generated locally (32 random bytes base64 for `BETTER_AUTH_SECRET` and 
 
 - Commit `a567821bffaeb70a64fbf756ab2c45540836f944` (Session 18 feature PR #37) deployed live; **Deploy workflow #1 passed** and **CI #79 passed** on `main`.
 - `scripts/smoke-live.ts` passed **16/16 checks** against the hosted URLs (run locally and in the Deploy workflow).
-- Local verification before merge: API **274 unit + 7 Postgres = 281**; web **205** unit/component tests; Playwright **8**; Docker builds (API `559 MB`, web `301 MB`); Compose `prod` stack + live smoke **16/16**.
+- Local verification before merge: API **276 unit + 7 Postgres = 283** (including the post-deploy 402/billing-error mapping + JSON test prompt fix); web **205** unit/component tests; Playwright **8**; Docker builds (API `559 MB`, web `301 MB`); Compose `prod` stack + live smoke **16/16**.
 - Honest scope: live smoke creates a synthetic user and fake connection (create/delete) and does **not** call a real AI provider. The full BYOK generation → publish → share/OG → daily vote flow is covered by local MockProvider E2E and earlier local browser checks. To verify on the live demo, sign in on the web URL, add your own provider key under `/play` → AI Connections, Test it, generate a game, publish, open the share page/OG image, like/remix, submit/vote on `/daily`, and set a usage limit/alert in `/dashboard`.
 
 ### Rollback and rotation

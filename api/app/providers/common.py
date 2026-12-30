@@ -37,6 +37,12 @@ def map_http_error(provider: str, status_code: int) -> ProviderError:
             code="auth_error",
             retryable=False,
         )
+    if status_code == 402:
+        return ProviderError(
+            f"{provider} needs account credits or an active billing plan (HTTP 402).",
+            code="billing_error",
+            retryable=False,
+        )
     if status_code == 429:
         return ProviderError(
             f"{provider} rate limit reached. Try again shortly.",
