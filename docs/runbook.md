@@ -54,7 +54,7 @@ Local disposable Postgres pattern for tests/browser checks: run a throwaway cont
 
 **Compose `prod` env (repo-root `.env`, template `.env.prod.example`):** `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, `CONNECTIONS_ENCRYPTION_KEY`, optional `GIT_SHA`. `vercel-build.mjs` reads Vercel's `VERCEL_ENV` (only `production` runs Drizzle migrations).
 
-**Hosted env stores:** Vercel Production holds `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `API_URL`; Render holds `APP_ENV=production`, `LOG_LEVEL=INFO`, `DATABASE_URL` (asyncpg form), `BETTER_AUTH_URL`, `CONNECTIONS_ENCRYPTION_KEY`. GitHub Actions holds no app/database secrets; `deploy.yml` only needs the public URLs.
+**Hosted env stores:** Vercel Production holds `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `API_URL`, plus the live OAuth Secrets `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`; Render holds `APP_ENV=production`, `LOG_LEVEL=INFO`, `DATABASE_URL` (asyncpg form), `BETTER_AUTH_URL`, `CONNECTIONS_ENCRYPTION_KEY` (no OAuth vars needed). GitHub Actions holds no app/database secrets; `deploy.yml` only needs the public URLs.
 
 **Evals only:** `GEMINI_API_KEY` (or the env name passed to `--api-key-env`) is read in-process for live runs and never written to reports or printed. Manual GitHub workflow uses repository secret `GEMINI_API_KEY` (not configured in this local session; live runs were executed locally).
 
@@ -182,7 +182,7 @@ First request after 15 min idle may need ~30-60 s while Render wakes; Neon free 
 ### Auth loops, 401s, or 503 on API calls
 - 401 from FastAPI while signed in on web: `BETTER_AUTH_URL` mismatch (JWT `iss`/`aud`) or expired JWT (15 min) / stale session. Make both services use the exact same URL (avoid mixing `localhost` and `127.0.0.1`).
 - 503 with `Retry-After: 5` from FastAPI means JWKS could not be fetched: check web `/api/auth/jwks` is up and `BETTER_AUTH_URL` reachable from the API process. JWKS cache is 300 s and refreshes on unknown `kid`.
-- OAuth login fails: callback URL must match provider settings exactly (`/api/auth/callback/github|google`), both client id + secret present.
+- OAuth login fails: callback URL must match provider settings exactly (`/api/auth/callback/github|google`), both client id + secret present. Live callbacks are `https://oneliner-arcade.vercel.app/api/auth/callback/github` and `https://oneliner-arcade.vercel.app/api/auth/callback/google` (configured as Vercel Production Secrets). To verify initiation without logging in, `POST /api/auth/sign-in/social` with `{"provider":"github","callbackURL":"/account"}` returns a `github.com/login/oauth/authorize` URL with the expected `redirect_uri`; same for `google` (`accounts.google.com`). A provider `redirect_uri_mismatch` page means the provider console callback differs (e.g., `localhost` or trailing slash). After adding/changing OAuth env vars, redeploy Vercel.
 - Signup/login returns 403/Origin error: Better Auth state-changing requests require a matching `Origin` header; access the app through `BETTER_AUTH_URL` origin.
 - After changing `BETTER_AUTH_SECRET` users must sign in again.
 
@@ -264,6 +264,6 @@ Secrets: generated locally (32 random bytes base64 for `BETTER_AUTH_SECRET` and 
 - Per-user usage limits cover cost control, but there is no global/IP rate limit, WAF or CAPTCHA yet - add at the edge before a large public launch.
 - Public OG image route is generated on demand; add CDN/cache headers if traffic grows.
 - Free provider tiers can rate-limit or change model ids; always verify a model with a tiny call and keep model ids in provider presets configurable.
-- No email verification/password reset/MFA, no self-service account deletion/export, no automated backup schedule, no continuous uptime/error monitoring (no Sentry for OneLine Arcade), no browser OAuth providers configured on the live demo yet. Add these before a real public launch.
+- No email verification/password reset/MFA, no self-service account deletion/export, no automated backup schedule, no continuous uptime/error monitoring (no Sentry for OneLine Arcade). GitHub and Google OAuth login are configured for the production origin only (callbacks above); Vercel preview deployments lack production OAuth secrets. Add the missing account/ops features before a real public launch.
 - The live smoke test does not call any AI provider (BYOK only, no server-owned key); real-provider generation is verified manually with a user key and locally with MockProvider E2E.
 - Vercel preview deployments do not have production secrets and are build-only; use the production domain for real testing.
