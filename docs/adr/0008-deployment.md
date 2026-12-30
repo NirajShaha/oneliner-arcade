@@ -83,6 +83,13 @@ one Postgres database.
    honest. Rollback is a redeploy of the previous Render/Vercel build; DB
    migrations are forward-only, so fixes are additive or a backup restore.
 
+### Deployed resources and live record
+
+- Neon project oneliner-arcade (shiny-dream-52146875, ws-ap-southeast-1, Postgres 17, free org).
+- Render free Docker web service oneliner-arcade-api (srv-dcq759h42hec73aoevrg, Singapore) -> https://oneliner-arcade-api.onrender.com.
+- Vercel Hobby project oneliner-arcade (prj_hRvuqE2XeZ37MIoN7v3HMtEiTdjc, Root Directory web) -> https://oneliner-arcade.vercel.app.
+- First production deploy at 567821bffaeb70a64fbf756ab2c45540836f944: CI #79 green, Deploy #1 green, live smoke 16/16; local Compose prod smoke 16/16; API 274 unit + 7 Postgres = 281, web 205, Playwright 8.
+
 ## Consequences
 
 - **Positive:** public HTTPS demo at $0; both images build and run

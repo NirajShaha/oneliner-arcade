@@ -1,6 +1,6 @@
 # OneLine Arcade — Repository Guide
 
-“Type it. Play it. Share it.” A prompt becomes a tiny playable browser game. Everything runs locally at $0; deployment is added later.
+“Type it. Play it. Share it.” A prompt becomes a tiny playable browser game. Everything runs locally at $0 and is deployed live at $0 (Vercel web + Render API + Neon Postgres 17; live URLs in README's Live demo section).
 
 ## Stack
 
@@ -12,6 +12,7 @@
 - **Usage controls:** token + generation usage records; user-set limits enforced server-side; alerts near limit; hard stop at limit
 - **Games:** AI returns a strict `GameSpec` JSON, never code; fixed Next.js Canvas engine renders 4 templates in the browser
 - **Evals:** deterministic mock provider in CI/E2E; live eval reports via manual workflow
+- **Deployment:** Vercel Hobby (`web/`, Next standalone) + Render free Docker web service (`api/`, Singapore) + Neon free Postgres 17 (`oneliner-arcade`, `aws-ap-southeast-1`); Dockerfiles, Compose `prod` profile, `deploy.yml` commit-wait + 16-check live smoke, no paid add-ons
 
 ## Layout
 
@@ -109,13 +110,27 @@ docs/screenshots/    landing-desktop.jpg, landing-mobile-375.jpg (Session 11),
                      dashboard.png, share-page.png, share-og.png (Session 15a),
                      gallery.png, daily.png (Session 15b),
                      gallery-mobile-375.png, daily-mobile-375.png (Session 16)
-docker-compose.yml   Postgres 17 (local dev)
+api/Dockerfile, api/docker-entrypoint.sh, api/.dockerignore
+                     production API image (python:3.15-slim, uv lockfile no-dev, non-root;
+                     entrypoint sets GIT_SHA from RENDER_GIT_COMMIT, runs alembic upgrade head, uvicorn)
+web/Dockerfile, web/.dockerignore
+                     web image (Bun deps -> migrate/build -> node:22-alpine standalone runtime)
+web/vercel.json, web/scripts/vercel-build.mjs
+                     Vercel build hook: Drizzle migrate only when VERCEL_ENV=production, then next build
+web/src/app/api/health/route.ts  GET /api/health -> {status, commit} for deploy SHA verification
+scripts/smoke-live.ts  dependency-free Bun live smoke (16 checks: API, web, headers, auth/JWT,
+                     rewrites, encrypted connection roundtrip, usage summary, public endpoints)
+.env.prod.example    root Compose prod env template (placeholders only, gitignored .env)
+docker-compose.yml   Postgres 17 (local dev) + `prod` profile (api, web-migrate, web)
 .github/workflows/   CI (gitleaks + API job + web job with Postgres + e2e job with Postgres,
-                     Playwright Chromium, mock_app API and standalone web)
-docs/runbook.md      services, env, migrations, backups/restore, incident playbooks, eval/E2E ops, deploy checklist
+                     Playwright Chromium, mock_app API and standalone web + docker job building
+                     both images) + deploy.yml (on push main: wait for Render/Vercel commit SHA,
+                     then live smoke)
+docs/runbook.md      services (local + hosted), env, migrations, backups/restore, incident playbooks,
+                     eval/E2E ops, deploy pipeline, rollback, limits
 docs/security.md     security notes: trust boundaries, auth, key encryption, usage hard stop, AI safety, gaps, test map
 docs/resume-bullets.md  honest resume bullets, talking points, metrics, limitations, interview Q&A
-docs/adr/            architecture decision records
+docs/adr/            architecture decision records (0001-0008; 0008 = deployment)
 ```
 
 ## Commands
@@ -133,8 +148,8 @@ uv run uvicorn app.main:app --reload
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy app tests evals
-uv run pytest        # 271 unit tests + 7 skipped Postgres tests
-$env:RUN_DB_TESTS = "1"; uv run pytest   # 278 tests incl. real Postgres
+uv run pytest        # 274 unit tests + 7 skipped Postgres tests
+$env:RUN_DB_TESTS = "1"; uv run pytest   # 281 tests incl. real Postgres
 uv run python -m evals.run --provider mock --out evals/reports/baseline-offline-mock.json --markdown evals/reports/baseline-offline-mock.md
 uv run python -m evals.compare --out evals/reports/live-comparison-gemini-2026-12-30.md evals/reports/live-gemini-*.json
 
@@ -152,11 +167,20 @@ bun run auth:smoke   # with server running on :3000
 $env:FASTAPI_URL = "http://127.0.0.1:8000"; bun run auth:smoke   # also checks FastAPI /api/me
 bunx playwright install chromium
 bun run e2e          # 8 Playwright tests (needs migrated Postgres; restarts/starts servers locally)
+
+# Deployment checks (from repo root)
+docker build -t oneliner-arcade-api:local .\api
+docker build -t oneliner-arcade-web:local .\web
+Copy-Item .env.prod.example .env   # fill fresh BETTER_AUTH_SECRET + CONNECTIONS_ENCRYPTION_KEY
+docker compose --profile prod up --build -d
+bun scripts/smoke-live.ts          # local defaults http://localhost:3000 + http://localhost:8000
+docker compose --profile prod down
+bun scripts/smoke-live.ts          # with SMOKE_WEB_URL/SMOKE_API_URL/EXPECTED_SHA targets the live deploy
 ```
 
 **Web env (`web/.env.local`):** `DATABASE_URL` (shared Postgres; `postgresql+asyncpg://` normalised), `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, optional `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET` + `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `API_URL` (default `http://localhost:8000`; Next rewrite `/api/arcade/:path*` → `${API_URL}/api/:path*`). OAuth redirects: `http://localhost:3000/api/auth/callback/github` and `.../google`.
 
-**API env (`api/.env`):** `DATABASE_URL`, `BETTER_AUTH_URL` (must match web `BETTER_AUTH_URL`; used as JWT issuer + audience and JWKS base), `BETTER_AUTH_JWKS_CACHE_SECONDS` (300), `BETTER_AUTH_JWKS_TIMEOUT_SECONDS` (5), `CONNECTIONS_ENCRYPTION_KEY` (base64 or 64-char hex decoding to 32 bytes; local-dev default only — generate a random key for any shared/production environment).
+**API env (`api/.env`):** `DATABASE_URL` (hosted `postgresql://...?sslmode=...&channel_binding=...` URLs are auto-normalized to `postgresql+asyncpg://...?ssl=...`), `APP_ENV` (`production` rejects the built-in local encryption key at startup), `BETTER_AUTH_URL` (must match web `BETTER_AUTH_URL`; used as JWT issuer + audience and JWKS base), `BETTER_AUTH_JWKS_URL` (optional internal JWKS base; Compose sets `http://web:3000` so the API container reaches web while JWT `iss`/`aud` stay the public origin), `BETTER_AUTH_JWKS_CACHE_SECONDS` (300), `BETTER_AUTH_JWKS_TIMEOUT_SECONDS` (5), `CONNECTIONS_ENCRYPTION_KEY` (base64 or 64-char hex decoding to 32 bytes; required for production, local-dev fallback only), `GIT_SHA` (Render entrypoint falls back to `RENDER_GIT_COMMIT`). Hosted API env lives only in Render; hosted web env (`DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `API_URL`) lives only in Vercel Production.
 
 **Auth bridge rules:** FastAPI accepts only `Authorization: Bearer <JWT>` with `alg=EdDSA`, verifies signature via `<BETTER_AUTH_URL>/api/auth/jwks`, checks `iss`/`aud` = `BETTER_AUTH_URL`, requires `exp`/`iat`/`sub`, and returns `401` + `WWW-Authenticate: Bearer` on bad tokens or `503` + `Retry-After: 5` when JWKS is unreachable. `/api/me` is canonical; `/me` is a hidden alias. `src/proxy.ts` uses `auth.api.getSession({ headers: request.headers })` and must stay in sync with protected routes (matcher `/account`, `/account/:path*`).
 
@@ -189,7 +213,8 @@ bun run e2e          # 8 Playwright tests (needs migrated Postgres; restarts/sta
 - **Gallery + daily rules (Session 15b):** `/gallery/page.tsx` is dynamic and server-rendered: `parseGalleryParams(searchParams)` (template/q trimmed to 60/sort/page with safe fallbacks) -> parallel `fetchGalleryServer` + `fetchLeaderboardServer` (both `cache: "no-store"`, API_URL server-side) -> cards linking `/g/<slug>`, top-5 leaderboard aside. Template/sort chips and pagination are `galleryHref` links (defaults omitted); search is a GET form with hidden template/sort; error -> unavailable card, empty -> clear-filters/play-studio CTA. Keep it server-rendered; no client state needed. `/daily/page.tsx` is dynamic: validate optional `?date=` with `isValidIsoDate` (invalid/future/404/422 -> friendly "not available" card, API outage -> reload card), fetch via `fetchDailyServer`, check Better Auth only for `signedIn`, render `<DailyView key={board.date} ...>`. `DailyView` loads published games only when `signedIn && board.voting_open` (`listMyGames(token, {status:"published", pageSize:24})`), never calls setState synchronously in effects, vote calls `toggleDailyVoteBySlug(token, date, slug)` and keeps local `voteOverrides` (votes + voted) because public boards carry no per-user vote state (a reload resets the button to neutral; documented limitation, don't add viewer data to public payloads), submit calls `submitDailyGame` then best-effort `getDaily(date)` to refresh the board, errors are `role="alert"`, signed-out vote links go to `dailyLoginHref(date)`, past dates render closed voting/submissions with prev/today/next date links (`shiftIsoDate`). Tests: `daily-view.test.tsx` uses `mockFetch` with routes for `/games?...`, `/daily/.../submit`, slug vote and `/daily/<date>` refresh; `gallery-query.test.ts` and `daily-dates.test.ts` cover pure helpers; `arcade-server.test.ts` asserts `mock.requests[0]?.cache === "no-store"` (mock-fetch records init.cache).
 - **Security headers + CSP rules (Session 16):** `web/next.config.ts` `headers()` applies to `/(.*)`: CSP (`default-src 'self'`; `script-src 'self' 'unsafe-inline'` + `'unsafe-eval'` only when `NODE_ENV !== "production"`; `style-src 'self' 'unsafe-inline'`; `img-src 'self' data: blob:`; `font-src 'self' data:`; `connect-src 'self'` + `ws: wss:` in dev; `media-src 'self' blob:`; `worker-src 'self' blob:`; `manifest-src 'self'`; `object-src 'none'`; `base-uri 'self'`; `form-action 'self'`; `frame-ancestors 'none'`), HSTS, nosniff, X-Frame-Options DENY, Referrer-Policy, Permissions-Policy (camera/mic/geolocation/payment), COOP same-origin, CORP same-origin, X-DNS-Prefetch-Control off, X-Permitted-Cross-Domain-Policies none; `poweredByHeader` off, `compress` on. Do not add external scripts/fonts/images/CDNs; anything new must stay same-origin/data:/blob: or update CSP + `public.spec.ts` header assertions. `unsafe-inline` is required by Next App Router inline scripts/style attrs; nonce CSP is deferred. `src/app/icon.svg` is the favicon (keeps console free of favicon 404).
 - **E2E + a11y + performance rules (Session 16):** Playwright config starts API via `uv --directory ../api run uvicorn tests.mock_app:app --host 127.0.0.1 --port 8000` (WebServer env derives `postgresql+asyncpg://` from `DATABASE_URL`) and web via `node scripts/start-e2e-web.mjs`; CI `e2e` job sets `E2E_EXTERNAL_SERVERS=1` and starts both explicitly (API start must override `DATABASE_URL` to `postgresql+asyncpg://...`, web uses `postgresql://...`). Local E2E defaults to Postgres on port 5432; override `DATABASE_URL` to use a disposable port. `bun run test` is `bun test src` so Bun does not pick up Playwright `.spec.ts` files; don't remove `src` or rename e2e specs to `.test.ts`. One worker keeps today's daily board deterministic; tests create unique users + prompt token so titles/slugs are unique (MockProvider title = first 40 chars of prompt), and gallery assertions scope to their own cards/search token rather than assuming an empty DB. `e2e/helpers.ts` centralizes register/connection/generate/publish helpers and `monitorBrowserIssues` (CSP violations via `securitypolicyviolation` init script, page errors, console errors; filter expected `Failed to load resource` from intentional 400s). `accessibility.spec.ts` runs axe `wcag2a/wcag2aa/wcag21a/wcag21aa` serious+critical; keep inline text links underlined, scrollable `<pre>` `tabIndex=0`, HUD `aria-label` on elements with `role="img"`/status, loading skeleton `role="status"`. Performance: `DemoCabinet` pauses rAF via IntersectionObserver/visibilitychange and throttles React publishes to ~30 fps (physics still 60 fps); `GamePlayer` runs as before; avoid external assets. `docs/screenshots/gallery-mobile-375.png` and `daily-mobile-375.png` are committed mobile captures.
-- **Docs accuracy (Session 17):** README/PROGRESS/AGENTS/`docs/runbook.md`/`docs/security.md`/`docs/resume-bullets.md`/learning log must match real behavior and measured numbers (271 API unit + 7 Postgres = 278; 205 web unit; 8 Playwright; live comparison numbers and honest failed gates; no public deploy URL claim). When changing eval numbers, rerun and commit new dated reports/comparison rather than editing old results; keep runbook env/run commands and security limitations current. The security review also fixed remix prompt privacy (`Remix of <title>`), documented in security.md.
+- **Deployment rules (Session 18):** hosted URLs are live: web `https://oneliner-arcade.vercel.app`, API `https://oneliner-arcade-api.onrender.com` (Vercel project `oneliner-arcade`, Render service `oneliner-arcade-api` `srv-dcq759h42hec73aoevrg` Singapore free, Neon project `oneliner-arcade` `shiny-dream-52146875` Singapore free). Do not add paid resources; free tier sleeps after idle. Secrets live only in host env stores (Render, Vercel Production) and root gitignored `.env` for local Compose; never put real secrets in `.env.prod.example`, GitHub secrets, docs or chat. API migrations run in `api/docker-entrypoint.sh` on boot; Drizzle migrations run in `web/scripts/vercel-build.mjs` only for Vercel production builds; both must stay idempotent/forward-only. Next rewrites bake `API_URL` at build time: change Vercel `API_URL` then redeploy; Compose prod sets build arg `API_URL=http://api:8000`. `/api/health` on web returns the commit (`VERCEL_GIT_COMMIT_SHA`/`GIT_SHA`) and `scripts/smoke-live.ts` must pass against any live deploy (16 checks, no secrets printed; creates one synthetic user per run). `deploy.yml` waits for both services to report `GITHUB_SHA` before smoke. On Render free, `GIT_SHA` falls back to `RENDER_GIT_COMMIT`; keep `--no-access-log` (structured middleware still logs requests). Changing `BETTER_AUTH_SECRET` requires clearing stored `auth.jwks` rows or a fresh DB (Better Auth encrypts its private key with the secret). CI `docker` job builds both images; keep Docker builds green.
+- **Docs accuracy (Sessions 17-18):** README/PROGRESS/AGENTS/`docs/runbook.md`/`docs/security.md`/`docs/resume-bullets.md`/learning log must match real behavior and measured numbers (274 API unit + 7 Postgres = 281; 205 web unit; 8 Playwright; 16-check live smoke; live comparison numbers and honest failed gates; live URLs as above). When changing eval numbers, rerun and commit new dated reports/comparison rather than editing old results; keep runbook env/run commands and security limitations current. Live smoke does not call a real AI provider (BYOK by design) - say so honestly. The security review also fixed remix prompt privacy (`Remix of <title>`), documented in security.md.
 - **Web test rules:** `bunfig.toml` preloads `src/test/register-dom.ts` (register Happy DOM + set `IS_REACT_ACT_ENVIRONMENT`) BEFORE `src/test/setup.ts` (imports Testing Library and registers cleanup) because `@testing-library/dom` captures `document` at import time. Component tests stub `requestAnimationFrame`/`cancelAnimationFrame` with a controlled queue, stub `HTMLCanvasElement.prototype.getContext` with `createFakeCanvasContext()` (recording 2D context, including `measureText` and `quadraticCurveTo`), advance frames inside `act()`, and restore globals after each test. Give the canvas a 480x360 `getBoundingClientRect()` when testing pointer coordinates (`useWorldRect`). For deterministic Match shuffles, pass a constant `random` (`() => 0.5`) or read labels during peek; constant random makes initial and restarted decks identical. Studio tests mock `globalThis.fetch` with a small request router returning `Response` objects, pass a stable `getToken` function, assert Authorization headers and snake_case bodies, and use `within(dialog)` for modal queries (row labels are `Connection <label>`, buttons `Test <label>`, `Delete <label>`, `Confirm delete <label>`, `Use <label>`). Stub `requestAnimationFrame`/`cancelAnimationFrame` in studio tests so clicking Play now in a generated game does not start real rAF. Don't import Testing Library or `auth-client` before Happy DOM / test setup. Keep tests deterministic (seeded RNG, controlled timestamps) and never use real timers for game loops.
 - **Usage concurrency:** `SqlUsageStore` mutations (`reserve_generation`, `finish_generation`, `save_limits`) take `pg_advisory_xact_lock(hashtextextended(user_id, 0))` inside the transaction; `reserve_generation` inserts the `pending` row + alert rows and commits in the same transaction. Never replace this with an unlocked read-then-write check. The in-memory fake in `tests/usage_helpers.py` is for API tests only; concurrency is proven by the Postgres test in `tests/test_usage_postgres.py`.
 - **Alerts:** one row per `(user_id, metric, period)` via insert-on-conflict-do-nothing; row stores the threshold at first trigger. `save_limits` re-evaluates alerts (so lowering the threshold can create an alert immediately). Summary `alerts` only includes current-period rows for metrics still alerting; `/api/usage/alerts` keeps history. Acknowledgement is idempotent and scoped to the owner. If you add a metric, update `METRICS`/messages/period mapping in `usage_logic.py`, the Pydantic response models, and the DB check if needed.
@@ -202,5 +227,5 @@ bun run e2e          # 8 Playwright tests (needs migrated Postgres; restarts/sta
 - **Schema changes via Alembic**; `auth` schema belongs to Better Auth, `public` schema to FastAPI. Run `alembic upgrade head` from `api/` with `DATABASE_URL` set.
 - **Logging:** structlog emits one JSON object per line; request-scoped `request_id` is bound by `RequestContextMiddleware` and echoed in `X-Request-Id` (incoming value accepted only if `[A-Za-z0-9._-]{1,64}`). `/healthz` = liveness (no DB), `/readyz` = readiness (`SELECT 1`, 503 when DB unavailable).
 - **Workflow:** feature branch → PR → green CI → squash merge → delete branch → pull `main`. Public repo; `main` protected.
-- **No cloud spend**; all local tooling works without paid keys (mock provider).
+- **No cloud spend**; hosted resources are free-tier only (Vercel Hobby + Render free + Neon free), no card, no custom domain. All local tooling works without paid keys (mock provider).
 - **Simple English** in docs and commit messages; explain jargon with everyday examples.

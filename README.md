@@ -4,7 +4,25 @@
 
 Project 3 portfolio build — Python/FastAPI backend + Next.js 16.5 / Tailwind v4 / shadcn frontend + AI connections with per-user encrypted keys, usage limits and an eval harness.
 
-> **Status:** Session 17 - API scaffold, PostgreSQL + Alembic, Next.js 16.5 + Tailwind v4 + shadcn, Better Auth (email/password + Google + GitHub), FastAPI JWKS JWT verification (`/api/me`), Next proxy protection, strict GameSpec schemas for 4 templates, playability simulator, prompt builder, deterministic mock provider, real provider adapters (OpenAI-compatible, Gemini, Anthropic, Command Code), schema-validation repair retry, encrypted per-user AI connections API (AES-256-GCM), masked keys, test connection, provider/model presets, server-side usage limits/alerts (usage events, limits CRUD, 80% alerts, atomic pre-call hard stop, usage summary), game generation/publish/share/tweak/remix APIs with unique slugs, the social loop (daily themes + submissions + votes, gallery filters + pagination, leaderboard, likes), an eval harness (32-case dataset, deterministic mock gate, safety checker, metrics + Markdown/JSON reports), the upgraded landing page (interactive hero prompt + playable live demo cabinet, marquee, bento, provider strip, live daily drop strip, responsive 375px+, reduced-motion support), the **Canvas 2D engine with all four templates playable — Catcher, Runner, Whack and Match — plus a client-side 1200×630 PNG share card generator**, the **`/play` studio with an AI Connections modal** (BYOK provider key add/test/mask/delete, model picker, usage progress bars, one-line prompt → generate → play), the **public `/g/[slug]` share page with dynamic 1200×630 OG image, play counts, likes and remix**, and the **`/dashboard`** (my games with preview/publish/unpublish/delete, usage progress, limits editor, alerts with acknowledge, recent generations), the **`/gallery`** (published cabinets, template/search/sort filters, pagination, leaderboard), and the **`/daily`** board (daily theme, submissions of published games, slug-based voting, date navigation) are in place, hardened with **security headers + production CSP, an accessibility pass (skip link, focus-trapped AI Connections dialog, axe-clean pages), Playwright E2E with the deterministic mock provider (desktop + mobile, full two-player loop), and performance polish (favicon, offscreen-paused demo, throttled renders)**, plus **prompt-variant live evaluation (baseline / compact / strict + model comparison) with rate-limit pacing/retries and a comparison report**, and complete **docs: runbook, security notes, resume bullets and learning log**. Deployment comes next (see [`PROGRESS.md`](PROGRESS.md)).
+> **Status:** Session 18 - **deployed live at $0**: API scaffold, PostgreSQL + Alembic, Next.js 16.5 + Tailwind v4 + shadcn, Better Auth (email/password + Google + GitHub), FastAPI JWKS JWT verification (`/api/me`), Next proxy protection, strict GameSpec schemas for 4 templates, playability simulator, prompt builder, deterministic mock provider, real provider adapters (OpenAI-compatible, Gemini, Anthropic, Command Code), schema-validation repair retry, encrypted per-user AI connections API (AES-256-GCM), masked keys, test connection, provider/model presets, server-side usage limits/alerts (usage events, limits CRUD, 80% alerts, atomic pre-call hard stop, usage summary), game generation/publish/share/tweak/remix APIs with unique slugs, the social loop (daily themes + submissions + votes, gallery filters + pagination, leaderboard, likes), an eval harness (32-case dataset, deterministic mock gate, safety checker, metrics + Markdown/JSON reports), the upgraded landing page (interactive hero prompt + playable live demo cabinet, marquee, bento, provider strip, live daily drop strip, responsive 375px+, reduced-motion support), the **Canvas 2D engine with all four templates playable — Catcher, Runner, Whack and Match — plus a client-side 1200×630 PNG share card generator**, the **`/play` studio with an AI Connections modal** (BYOK provider key add/test/mask/delete, model picker, usage progress bars, one-line prompt → generate → play), the **public `/g/[slug]` share page with dynamic 1200×630 OG image, play counts, likes and remix**, and the **`/dashboard`** (my games with preview/publish/unpublish/delete, usage progress, limits editor, alerts with acknowledge, recent generations), the **`/gallery`** (published cabinets, template/search/sort filters, pagination, leaderboard), and the **`/daily`** board (daily theme, submissions of published games, slug-based voting, date navigation) are in place, hardened with **security headers + production CSP, an accessibility pass (skip link, focus-trapped AI Connections dialog, axe-clean pages), Playwright E2E with the deterministic mock provider (desktop + mobile, full two-player loop), and performance polish (favicon, offscreen-paused demo, throttled renders)**, plus **prompt-variant live evaluation (baseline / compact / strict + model comparison) with rate-limit pacing/retries and a comparison report**, and complete **docs: runbook, security notes, resume bullets and learning log**, and a **$0 public deployment** (Next.js web on Vercel, FastAPI Docker service on Render, Neon Postgres 17) with Dockerfiles, a Compose `prod` profile, migrations on release, a GitHub Actions deploy workflow that waits for the new commit, and a 16-check live smoke test (see [Live demo](#live-demo) and [`PROGRESS.md`](PROGRESS.md)).
+
+## Live demo
+
+| Service | URL / resource | Free-tier host |
+|---|---|---|
+| Web app | **https://oneliner-arcade.vercel.app** | Vercel Hobby (project `oneliner-arcade`, Root Directory `web`) |
+| API | **https://oneliner-arcade-api.onrender.com** (`/healthz`, `/readyz`, `/docs`) | Render free Docker web service `oneliner-arcade-api` (Singapore, `srv-dcq759h42hec73aoevrg`) |
+| Database | Neon project `oneliner-arcade` (Postgres 17, `aws-ap-southeast-1`) | Neon free plan; one database for `auth` + `public` schemas |
+| Deploy pipeline | GitHub Actions `Deploy` (push to `main`) + `scripts/smoke-live.ts` | GitHub Actions |
+
+All resources are on free plans ($0, no card). **Cold-start note:** Render free web services sleep after 15 minutes idle and Neon free compute scales to zero, so the first request after a quiet period can take ~30-60 s to wake. The live app uses email/password auth; optional Google/GitHub login stays off until OAuth app credentials are configured. Every live smoke run creates one synthetic `smoke+...@example.com` user and deletes the throwaway connection it creates.
+
+```powershell
+curl.exe -s https://oneliner-arcade-api.onrender.com/readyz
+$env:SMOKE_WEB_URL = "https://oneliner-arcade.vercel.app"
+$env:SMOKE_API_URL = "https://oneliner-arcade-api.onrender.com"
+bun scripts/smoke-live.ts
+```
 
 ## Stack
 
@@ -15,9 +33,9 @@ Project 3 portfolio build — Python/FastAPI backend + Next.js 16.5 / Tailwind v
 - **App auth:** Better Auth 1.7 — email/password, Google, GitHub; Drizzle auth schema in the Postgres `auth` schema; JWT plugin (EdDSA keys + JWKS) for FastAPI
 - **AI providers (BYOK):** OpenAI, Gemini, Anthropic Claude, OpenRouter, OpenCode, Command Code, Cloudflare Workers AI, NVIDIA NIM, custom OpenAI-compatible; keys encrypted per user with AES-256-GCM
 - **Usage controls:** per-user monthly token limit, daily/monthly generation limits, alert threshold (default 80%), 80% alerts, atomic pre-call hard stop, usage events and summary (`UTC` day/month periods)
-- **Ops:** Docker Compose, GitHub Actions CI (gitleaks + API tests + web checks + auth smoke), stateless API + Postgres
+- **Ops & hosting:** Dockerfiles for API/web (non-root, lockfile installs, Next standalone), Docker Compose `prod` profile, GitHub Actions CI (gitleaks + API + web + E2E + Docker builds) and CD (`deploy.yml` waits for Render/Vercel commit + live smoke), stateless API on Render, web on Vercel, Postgres 17 on Neon
 
-## Planned architecture
+## Architecture
 
 ```mermaid
 flowchart LR
@@ -30,7 +48,22 @@ flowchart LR
   API --> EV[Evals CLI/CI]
 ```
 
-Key decisions are recorded in [`docs/adr/0001-architecture.md`](docs/adr/0001-architecture.md), [`docs/adr/0002-canvas-engine.md`](docs/adr/0002-canvas-engine.md), [`docs/adr/0003-share-card.md`](docs/adr/0003-share-card.md), [`docs/adr/0004-play-studio.md`](docs/adr/0004-play-studio.md), [`docs/adr/0005-share-page-dashboard.md`](docs/adr/0005-share-page-dashboard.md) and [`docs/adr/0006-gallery-daily.md`](docs/adr/0006-gallery-daily.md) and [`docs/adr/0007-security-a11y-e2e.md`](docs/adr/0007-security-a11y-e2e.md).
+Hosted topology (Session 18):
+
+```mermaid
+flowchart LR
+  B[Browser] --> V[Vercel Hobby<br/>Next.js web<br/>oneliner-arcade.vercel.app]
+  V -->|same-origin /api/arcade/* rewrite| R[Render free Docker web service<br/>FastAPI<br/>oneliner-arcade-api.onrender.com]
+  V --> N[(Neon Postgres 17<br/>auth + public schemas)]
+  R --> N
+  R -->|user's encrypted key per request| AI[AI providers]
+  R -->|fetch JWKS| V
+  GH[GitHub main] -->|auto-deploy| V
+  GH -->|auto-deploy| R
+  GH -->|Deploy workflow waits for SHA + live smoke| V
+```
+
+Key decisions are recorded in [`docs/adr/0001-architecture.md`](docs/adr/0001-architecture.md), [`docs/adr/0002-canvas-engine.md`](docs/adr/0002-canvas-engine.md), [`docs/adr/0003-share-card.md`](docs/adr/0003-share-card.md), [`docs/adr/0004-play-studio.md`](docs/adr/0004-play-studio.md), [`docs/adr/0005-share-page-dashboard.md`](docs/adr/0005-share-page-dashboard.md), [`docs/adr/0006-gallery-daily.md`](docs/adr/0006-gallery-daily.md), [`docs/adr/0007-security-a11y-e2e.md`](docs/adr/0007-security-a11y-e2e.md) and [`docs/adr/0008-deployment.md`](docs/adr/0008-deployment.md).
 
 ## Quick start (API + web)
 
@@ -381,6 +414,18 @@ The fixed engine lives under `web/src/game/` with a React shell in `web/src/comp
 - **Docs:** new [`docs/runbook.md`](docs/runbook.md) (service map, env, start/stop, migrations, backups/restore, incident playbooks, eval/E2E ops, deploy checklist + known limits), [`docs/security.md`](docs/security.md) (assets/trust boundaries, auth, key encryption, usage hard stop, AI safety, public data, CSP/headers, hygiene gaps), [`docs/resume-bullets.md`](docs/resume-bullets.md) (6 honest bullets, talking points, metrics, limitations, interview Q&A); README + AGENTS + PROGRESS + learning log updated; `.github/workflows/eval-live.yml` updated.
 - **Tests:** API **271 unit + 7 Postgres (278 total)** (+6: prompt variants + invalid variant, eval compact retry/fatal/no-retry, CLI prompt variant validation, compare report/CLI); web unchanged **205** across 15 files; Playwright E2E unchanged **8**. Offline mock baseline regenerated (`prompt_variant: baseline`, `attempts: 1` per case; same 32/32 schema, 32/32 playable, 18/18 template, 32/32 safe, 0 errors, 91,614 tokens). All reports checked to contain no API key or raw provider output.
 
+### Deployment: Docker images, hosted Postgres/Vercel/Render and CD (Session 18)
+
+- **Hosting (all $0 free tier):** Vercel Hobby runs the Next.js web app (Root Directory `web`, production env `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL=https://oneliner-arcade.vercel.app`, `API_URL=https://oneliner-arcade-api.onrender.com`); Render runs the FastAPI Docker web service `oneliner-arcade-api` (root `api`, Singapore, health check `/healthz`, env `APP_ENV=production`, asyncpg `DATABASE_URL`, `BETTER_AUTH_URL`, generated `CONNECTIONS_ENCRYPTION_KEY`); Neon hosts Postgres 17 project `oneliner-arcade` (`aws-ap-southeast-1`) for both `auth` and `public` schemas. Secrets were generated locally and written directly into the hosts' env stores - never committed, printed or put in GitHub Actions.
+- **API image (`api/Dockerfile` + `docker-entrypoint.sh`):** `python:3.15-slim`, `uv sync --frozen --no-dev` from `uv.lock`, non-root `app` user. The entrypoint derives `GIT_SHA` from `RENDER_GIT_COMMIT` when present, runs `alembic upgrade head` (idempotent), then `exec`s uvicorn on `$PORT` with `--no-access-log` (the request middleware still logs JSON per request). `.dockerignore` excludes dev caches, tests, evals and env files.
+- **Web image (`web/Dockerfile`):** `oven/bun:1.5.0-slim` `deps` stage (`bun install --frozen-lockfile`), `migrate` stage for Compose's one-shot Drizzle migration runner, `build` stage with `ARG API_URL` baked into Next rewrites (`bun run build`), and a `node:22-alpine` runtime that copies only `.next/standalone`, `.next/static` and `public` and runs as non-root `node`. `web/vercel.json` sets `bun run build:vercel` (`web/scripts/vercel-build.mjs` runs `bun run db:migrate` before `bun run build` only when `VERCEL_ENV=production` and `DATABASE_URL` exist) and frozen install.
+- **Compose `prod` profile (`docker-compose.yml`):** `Copy-Item .env.prod.example .env` (generate fresh secrets), then `docker compose --profile prod up --build -d` starts Postgres + API (healthcheck `/healthz`) + `web-migrate` (must complete successfully before web starts) + web (`API_URL=http://api:8000` build arg, runtime `API_URL=http://api:8000`, `BETTER_AUTH_JWKS_URL=http://web:3000` so the API container can fetch JWKS internally while JWT `iss`/`aud` stay the public origin). Built locally (`559 MB` API, `301 MB` web); the production-style stack passed all **16 live smoke checks**.
+- **Hosted config hardening (`api/app/config.py`):** `Settings` normalizes hosted Postgres URLs (`postgresql://`/`postgres://` -> `postgresql+asyncpg://`, `sslmode=` -> `ssl=`, drops `channel_binding`) so the same Neon URL works for web and API, and refuses to start with `APP_ENV=production` while using the built-in local `connections_encryption_key`. New tests: hosted URL normalization + environment override + production key guard (**274 unit + 7 Postgres = 281**).
+- **Commit probe + live smoke:** `GET /api/health` on web returns `{status, commit}` from `VERCEL_GIT_COMMIT_SHA`/`GIT_SHA`; `scripts/smoke-live.ts` (Bun, zero dependencies) verifies API `/healthz` + `/readyz` + 401 auth guard, web pages `/`, `/gallery`, `/daily`, `/login`, `/register`, `/engine`, favicon, security headers (CSP without `unsafe-eval`, HSTS, X-Frame-Options DENY, nosniff), Better Auth JWKS, Next rewrites to FastAPI, sign-up -> session cookie -> JWT -> FastAPI `/api/arcade/me`, provider catalog (9), encrypted connection create -> masked read -> delete, usage summary, public gallery/daily/leaderboard, and (with `EXPECTED_SHA`) commit match. It never prints passwords, tokens, cookies or API keys.
+- **CD + CI:** `.github/workflows/deploy.yml` (push `main` / manual) waits for Render `/healthz` and Vercel `/api/health` to report the pushed commit SHA, then runs the live smoke with `EXPECTED_SHA`. CI has a fifth `docker` job that builds both images on every PR. First production deploy (`a567821`) passed `Deploy #1` and CI #79; live smoke passed 16/16 against the hosted URLs. Rollback = redeploy the previous Render/Vercel build (migrations are forward-only).
+- **Docs + ADR:** new [`docs/adr/0008-deployment.md`](docs/adr/0008-deployment.md); README/AGENTS/PROGRESS/learning log updated; runbook covers hosted services, deploy pipeline, cold starts, migrations, rollback and secret rotation; security notes cover hosted env stores and production guards; resume bullets add deployment.
+- **Honest scope:** live smoke uses a synthetic user and a fake connection (create/delete) and does not call a real AI provider; a real BYOK generation -> publish -> share/OG -> daily vote flow is covered by local MockProvider E2E and earlier local browser checks, not by a live CI key (by design, no server-owned key). Google/GitHub login stays optional until OAuth app credentials are added. Neon free compute scales to zero; Render free web services sleep after 15 min idle (~30-60 s cold start).
+
 ## Checks
 
 ```powershell
@@ -402,8 +447,24 @@ bun run build
 bunx playwright install chromium
 bun run e2e         # 8 Playwright tests: desktop full loop + axe + headers, mobile 375 touch
 
+# Docker images (also run by CI docker job)
+cd ..
+docker build -t oneliner-arcade-api:local .\api
+docker build -t oneliner-arcade-web:local .\web
+
+# Production-like stack + live smoke (local)
+Copy-Item .env.prod.example .env   # fill fresh BETTER_AUTH_SECRET + CONNECTIONS_ENCRYPTION_KEY
+docker compose --profile prod up --build -d
+bun scripts/smoke-live.ts          # defaults to http://localhost:3000 + http://localhost:8000
+docker compose --profile prod down
+
+# Live deployment smoke (hosted URLs are the defaults)
+$env:SMOKE_WEB_URL = "https://oneliner-arcade.vercel.app"
+$env:SMOKE_API_URL = "https://oneliner-arcade-api.onrender.com"
+bun scripts/smoke-live.ts
+
 # Compare saved eval reports (JSON -> Markdown table)
-cd ..\api
+cd api
 uv run python -m evals.compare --out evals/reports/live-comparison-gemini-2026-12-30.md `
   evals/reports/live-gemini-3-5-flash-lite-baseline.json `
   evals/reports/live-gemini-3-5-flash-lite-compact.json `
@@ -411,7 +472,7 @@ uv run python -m evals.compare --out evals/reports/live-comparison-gemini-2026-1
   evals/reports/live-gemini-3-1-flash-lite-baseline.json
 ```
 
-`pytest` runs 271 unit tests + 7 Postgres integration tests (skipped unless `RUN_DB_TESTS=1`). To run the integration tests locally:
+`pytest` runs 274 unit tests + 7 Postgres integration tests (skipped unless `RUN_DB_TESTS=1`). To run the integration tests locally:
 
 ```powershell
 docker compose up -d postgres
@@ -437,11 +498,13 @@ bun run auth:smoke
 
 That additionally calls `GET /api/me` with the minted JWT (expects `200` + same user) and without a token (expects `401`).
 
-CI runs two jobs against Postgres 17 services:
-- **API:** ruff, mypy (`app tests evals`), `alembic upgrade head`, pytest with `RUN_DB_TESTS=1` (271 unit tests incl. auth edge cases, GameSpec validation, simulator, prompt builder, mock provider, provider contract tests, repair retry, encryption, connections API, usage limits/events/alerts, games generate/publish/share/tweak/remix, daily themes/votes/gallery/leaderboard/likes + slug vote, safety checker + eval harness + prompt-variant/retry eval tests + committed baseline + 7 Postgres tests = 278), then the offline eval gate (`uv run python -m evals.run --provider mock ...`).
+CI runs five jobs against Postgres 17 services, and a separate Deploy workflow runs on push to `main`:
+- **API:** ruff, mypy (`app tests evals`), `alembic upgrade head`, pytest with `RUN_DB_TESTS=1` (274 unit tests incl. auth edge cases, GameSpec validation, simulator, prompt builder, mock provider, provider contract tests, repair retry, encryption, connections API, usage limits/events/alerts, games generate/publish/share/tweak/remix, daily themes/votes/gallery/leaderboard/likes + slug vote, safety checker + eval harness + prompt-variant/retry eval tests + committed baseline + config normalization/production-guard tests + 7 Postgres tests = 281), then the offline eval gate (`uv run python -m evals.run --provider mock ...`).
 - **Web:** `bun install --frozen-lockfile`, lint, typecheck, `bun run test` (engine + component tests), Drizzle migrate, build, standalone server + `bun run auth:smoke` (incl. Next proxy and JWKS checks).
 - **E2E:** separate `e2e` job: Postgres 17 service, API deps + Alembic, web deps + Playwright Chromium, Drizzle migrate, build, API (`tests.mock_app` with MockProvider) + standalone web servers, `bun run e2e` (desktop full two-player loop, axe accessibility, security headers/CSP, mobile 375 touch), Playwright report uploaded on failure.
-- **Secret scan:** gitleaks on full history.
+- **Secret scan:** gitleaks on full history (allowlist has only historical fake E2E keys and removed local-dev/test base64 constants).
+- **Docker images build:** builds `api/Dockerfile` and `web/Dockerfile` on every PR/push (non-required check).
+- **Deploy (CD):** on push `main`/manual, waits for Render API and Vercel web to serve the commit SHA, then runs `bun scripts/smoke-live.ts` with `EXPECTED_SHA`.
 
 ## Environment variables
 
@@ -452,25 +515,26 @@ CI runs two jobs against Postgres 17 services:
 | `APP_ENV` | `development` | Runtime environment |
 | `GIT_SHA` | `dev` | Version reported by `/healthz` and `/readyz` (set to commit SHA in CI/CD) |
 | `LOG_LEVEL` | `INFO` | Structured JSON log level |
-| `DATABASE_URL` | `postgresql+asyncpg://arcade:arcade@localhost:5432/arcade` | Async Postgres URL (local dev defaults match `docker-compose.yml`) |
+| `DATABASE_URL` | `postgresql+asyncpg://arcade:arcade@localhost:5432/arcade` | Async Postgres URL (local dev defaults match `docker-compose.yml`); hosted `postgresql://` URLs with `sslmode`/`channel_binding` are normalized automatically |
 | `DB_CONNECT_TIMEOUT_SECONDS` | `3` | Connection/pool timeout for readiness checks |
-| `BETTER_AUTH_URL` | `http://localhost:3000` | Expected JWT issuer/audience and base URL for `/api/auth/jwks` |
+| `BETTER_AUTH_URL` | `http://localhost:3000` | Expected JWT issuer/audience and base URL for `/api/auth/jwks` (hosted: `https://oneliner-arcade.vercel.app`) |
+| `BETTER_AUTH_JWKS_URL` | unset | Optional internal JWKS base URL for containers (Compose sets `http://web:3000`); JWT `iss`/`aud` still use `BETTER_AUTH_URL` |
 | `BETTER_AUTH_JWKS_CACHE_SECONDS` | `300` | How long verified JWKS keys stay cached in memory |
 | `BETTER_AUTH_JWKS_TIMEOUT_SECONDS` | `5` | Timeout for fetching Better Auth JWKS |
-| `CONNECTIONS_ENCRYPTION_KEY` | local-dev key (change outside local dev) | AES-256-GCM master key for per-user provider keys: base64 or 64-char hex decoding to exactly 32 bytes. Generate with `python -c "import base64, secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())"`. Changing it makes existing saved keys unreadable (users re-save them). Never commit the real key. |
+| `CONNECTIONS_ENCRYPTION_KEY` | local-dev key (required when `APP_ENV=production`) | AES-256-GCM master key for per-user provider keys: base64 or 64-char hex decoding to exactly 32 bytes. Generate with `python -c "import base64, secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())"`. Changing it makes existing saved keys unreadable (users re-save them). Never commit the real key. The app refuses to boot in production with the dev fallback. |
 
 ### Web (`web/.env.local`)
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DATABASE_URL` | `postgresql://arcade:arcade@localhost:5432/arcade` | Postgres URL for Better Auth + Drizzle (`postgresql+asyncpg://` is normalised automatically) |
-| `BETTER_AUTH_SECRET` | local dev fallback | Better Auth signing/cookie secret — replace with `openssl rand -base64 32` |
-| `BETTER_AUTH_URL` | `http://localhost:3000` | Public origin used for OAuth callbacks and JWT `iss`/`aud` |
-| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | empty | Enable GitHub login when both set |
+| `DATABASE_URL` | `postgresql://arcade:arcade@localhost:5432/arcade` | Postgres URL for Better Auth + Drizzle (`postgresql+asyncpg://` is normalised automatically); hosted: Neon connection string |
+| `BETTER_AUTH_SECRET` | local dev fallback | Better Auth signing/cookie secret - replace with `openssl rand -base64 32`; hosted value is set only in Vercel |
+| `BETTER_AUTH_URL` | `http://localhost:3000` | Public origin used for OAuth callbacks and JWT `iss`/`aud` (hosted: `https://oneliner-arcade.vercel.app`) |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | empty | Enable GitHub login when both set (not configured on the live demo yet) |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | empty | Enable Google login when both set |
-| `API_URL` | `http://localhost:8000` | FastAPI base URL used by `/api/arcade/*` rewrites |
+| `API_URL` | `http://localhost:8000` | FastAPI base URL used by `/api/arcade/*` rewrites (hosted: `https://oneliner-arcade-api.onrender.com`); Next rewrites are compiled at build time |
 
-More variables (token encryption, provider settings, usage limits) are added in the sessions that introduce them.
+Hosted production also uses Vercel's `VERCEL_ENV` + `VERCEL_GIT_COMMIT_SHA` for migration gating (`web/scripts/vercel-build.mjs`) and `/api/health`. `.env.prod.example` lists the root Compose `prod` env file variables (`BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, `CONNECTIONS_ENCRYPTION_KEY`, `GIT_SHA`). The `.env`/`.env.local` files remain gitignored.
 
 ## Documentation
 
@@ -483,7 +547,8 @@ More variables (token encryption, provider settings, usage limits) are added in 
 - [`docs/adr/0005-share-page-dashboard.md`](docs/adr/0005-share-page-dashboard.md) - share page, dynamic OG image and owner dashboard
 - [`docs/adr/0006-gallery-daily.md`](docs/adr/0006-gallery-daily.md) - server-rendered gallery, daily board, slug vote route and submission flow
 - [`docs/adr/0007-security-a11y-e2e.md`](docs/adr/0007-security-a11y-e2e.md) - security headers/CSP, accessibility fixes, Playwright E2E with mock provider and performance polish
-- [`docs/runbook.md`](docs/runbook.md) - service map, env vars, backups/restore, incident playbooks, eval/E2E ops, deploy checklist
+- [`docs/adr/0008-deployment.md`](docs/adr/0008-deployment.md) - Docker images, Compose prod profile, Neon + Vercel + Render hosting, migrations and CD smoke test
+- [`docs/runbook.md`](docs/runbook.md) - service map (local + hosted), env vars, backups/restore, incident playbooks, deploy pipeline, eval/E2E ops
 - [`docs/security.md`](docs/security.md) - security notes: auth boundary, key encryption, usage enforcement, AI safety, CSP, gaps and test map
 - [`docs/resume-bullets.md`](docs/resume-bullets.md) - honest resume bullets, talking points and metrics
 - [`api/evals/reports/live-comparison-gemini-2026-12-30.md`](api/evals/reports/live-comparison-gemini-2026-12-30.md) - live prompt/model variant comparison (Gemini, 32-case dataset)
