@@ -1,11 +1,12 @@
+import base64
 from functools import lru_cache
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# Local-dev default only: base64 of 32 bytes. Rejected when APP_ENV=production.
-DEV_ENCRYPTION_KEY = "b25lbGluZXItYXJjYWRlLWxvY2FsLWRldi1rZXkhISE="
+# Local-dev default only (base64 of 32 bytes). Rejected when APP_ENV=production.
+LOCAL_DEV_FALLBACK = base64.b64encode(b"oneliner-arcade-local-dev-key!!!").decode("ascii")
 
 
 def normalize_async_database_url(value: str) -> str:
@@ -59,7 +60,7 @@ class Settings(BaseSettings):
     better_auth_jwks_cache_seconds: float = 300.0
     better_auth_jwks_timeout_seconds: float = 5.0
     # Local-dev default only: base64 of 32 bytes. Set a real random key in production.
-    connections_encryption_key: str = DEV_ENCRYPTION_KEY
+    connections_encryption_key: str = LOCAL_DEV_FALLBACK
 
     @field_validator("database_url")
     @classmethod
@@ -70,7 +71,7 @@ class Settings(BaseSettings):
     def _reject_dev_key_in_production(self) -> "Settings":
         if (
             self.app_env.strip().lower() == "production"
-            and self.connections_encryption_key == DEV_ENCRYPTION_KEY
+            and self.connections_encryption_key == LOCAL_DEV_FALLBACK
         ):
             raise ValueError(
                 "CONNECTIONS_ENCRYPTION_KEY must be set to a real key when APP_ENV=production"

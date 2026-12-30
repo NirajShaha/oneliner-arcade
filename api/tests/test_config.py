@@ -1,3 +1,5 @@
+import base64
+
 import pytest
 from pydantic import ValidationError
 from pytest import MonkeyPatch
@@ -65,9 +67,10 @@ def test_production_requires_real_encryption_key() -> None:
     with pytest.raises(ValidationError, match="CONNECTIONS_ENCRYPTION_KEY"):
         Settings(_env_file=None, app_env="production")
 
+    test_key = base64.b64encode(b"0123456789abcdef0123456789abcdef").decode("ascii")
     settings = Settings(
         _env_file=None,
         app_env="production",
-        connections_encryption_key="MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+        connections_encryption_key=test_key,
     )
     assert settings.app_env == "production"
