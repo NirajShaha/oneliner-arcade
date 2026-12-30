@@ -64,6 +64,20 @@ jobs:
           echo "require_web=$require_web" >> "$GITHUB_OUTPUT"
           echo "API exact-SHA wait: $require_api | Web exact-SHA wait: $require_web"
 
+      - name: Trigger Render API deploy
+        if: steps.changes.outputs.require_api == 'true'
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+            echo "::warning::RENDER_DEPLOY_HOOK_URL secret is not set; waiting for Render auto-deploy instead."
+            exit 0
+          fi
+          curl -fsS -X POST --max-time 30 "$RENDER_DEPLOY_HOOK_URL" > /dev/null
+          echo "Triggered Render deploy via deploy hook."
+
       - name: Wait for Render API to serve this commit
         if: steps.changes.outputs.require_api == 'true'
         shell: bash

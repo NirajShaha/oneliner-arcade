@@ -21,13 +21,16 @@ one Postgres database.
    - **Render** hosts the FastAPI API as a Docker web service built from
      `api/Dockerfile` (root dir `api`, health check `/healthz`, free plan,
      Singapore region). Render free web services sleep after 15 minutes idle and
-     wake on the next request.
+     wake on the next request. Deploys are triggered by Deploy workflow POSTing
+     the service's deploy hook (`RENDER_DEPLOY_HOOK_URL` GitHub secret) when
+     `api/` changes because the service was created from a Git URL and does not
+     get GitHub push webhooks automatically.
    - **Vercel** hosts the Next.js web app with Root Directory `web` and
-     `output: "standalone"`. Vercel builds from `web/vercel.json`.
+     `output: "standalone"`. Vercel builds from `web/vercel.json` and auto-deploys
+     `main`.
    - **Why not all-in-one:** Vercel functions are a poor fit for synchronous
      multi-second provider generation and async SQLAlchemy pools; Render runs
      the real stateless FastAPI container and Vercel is the natural Next.js host.
-     Both platforms auto-deploy from `main`.
 2. **API container (`api/Dockerfile`):** `python:3.15-slim`, `uv sync --frozen
    --no-dev` from `uv.lock`, non-root `app` user, and a tiny
    `docker-entrypoint.sh` that derives `GIT_SHA` from `RENDER_GIT_COMMIT` (when
@@ -82,7 +85,9 @@ one Postgres database.
    (10 min); unchanged folders only get a health check (Render's root dir
    `api` skips docs-only pushes; Vercel redeploys main). Then it runs
    `scripts/smoke-live.ts` with `EXPECTED_API_SHA`/`EXPECTED_WEB_SHA` (manual
-   dispatch runs health checks + smoke without exact-SHA waits). CI adds
+   dispatch runs health checks + smoke without exact-SHA waits). On `api/`
+   changes it first POSTs `secrets.RENDER_DEPLOY_HOOK_URL`; if the secret is
+   missing it warns and falls back to Render auto-deploy. CI adds
    a `docker` job that builds both images on every PR to keep the Dockerfiles
    honest. Rollback is a redeploy of the previous Render/Vercel build; DB
    migrations are forward-only, so fixes are additive or a backup restore.
