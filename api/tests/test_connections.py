@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from app.auth import CurrentUser, get_current_user
 from app.config import Settings
 from app.connection_store import ConnectionLabelConflict
-from app.connections import CONNECTION_TEST_TIMEOUT_SECONDS
+from app.connections import CONNECTION_TEST_MAX_TOKENS, CONNECTION_TEST_TIMEOUT_SECONDS
 from app.crypto import ConnectionCipher, DecryptionError, EncryptedSecret, connection_aad
 from app.deps import get_connection_store
 from app.main import create_app
@@ -740,7 +740,7 @@ def test_connection_test_success_records_status_and_uses_decrypted_key(
     provider_request = factory.provider.requests[0]
     assert provider_request.prompt.idea == "connection test"
     assert provider_request.model == "gpt-5.4-mini"
-    assert provider_request.max_tokens == 16
+    assert provider_request.max_tokens == CONNECTION_TEST_MAX_TOKENS
     assert provider_request.max_tokens is not None and provider_request.max_tokens < 2500
 
     refreshed = client.get(f"/api/connections/{connection_id}", headers=headers()).json()

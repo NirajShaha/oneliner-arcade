@@ -42,7 +42,10 @@ router = APIRouter(prefix="/api/connections", tags=["connections"])
 providers_router = APIRouter(prefix="/api/providers", tags=["providers"])
 
 CONNECTION_TEST_TIMEOUT_SECONDS = 15.0
-CONNECTION_TEST_MAX_TOKENS = 16
+# Small but not tiny: reasoning models can spend output budget on hidden
+# reasoning before writing the short JSON answer, so 16 tokens can return an
+# empty content string (e.g. FreeAI auto/coding:free).
+CONNECTION_TEST_MAX_TOKENS = 1024
 _LABEL_CONFLICT_DETAIL = "You already have a connection with this label for this provider."
 _TEST_PROMPT = GamePrompt(
     idea="connection test",

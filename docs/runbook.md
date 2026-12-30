@@ -189,7 +189,7 @@ First request after 15 min idle may need ~30-60 s while Render wakes; Neon free 
 ### Generation fails in `/play`
 - `429 usage_limit_reached` with `blocked` metrics: user reached a limit in UTC period. Check `/api/usage/summary` or dashboard; `PUT /api/usage/limits` / DELETE to raise/clear; limits are enforced before decrypting the key or calling provider.
 - `409` connection/key decryption: re-save the connection (master key changed/corrupt row).
-- `400 auth_error/config_error/bad_request/not_found/billing_error`: wrong key, wrong model id, unsupported base URL/account id, or provider account needs credits/billing (HTTP 402). Fix connection config or top up the provider; `POST /api/connections/{id}/test` uses a 16-token JSON request.
+- `400 auth_error/config_error/bad_request/not_found/billing_error`: wrong key, wrong model id, unsupported base URL/account id, or provider account needs credits/billing (HTTP 402). Fix connection config or top up the provider; `POST /api/connections/{id}/test` uses a tiny JSON request with a 1024-token output cap (enough for reasoning models; an empty answer with finish_reason length means the provider used the whole cap on reasoning - raise the cap if needed).
 - `502 upstream_unavailable/timeout`: provider down/rate limited; retry later or switch model/provider.
 - `422 generation_failed`: model output failed validation/playability after one repair retry — safe to retry; details list errors (no raw key).
 - `422` prompt validation: idea must be 3-500 chars after whitespace cleanup.
