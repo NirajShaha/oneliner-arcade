@@ -101,8 +101,10 @@ class OpenAICompatibleProvider:
         else:
             text = ""
         if not text.strip():
+            finish_reason = first.get("finish_reason") if isinstance(first, dict) else None
+            suffix = " (output token limit reached)" if finish_reason == "length" else ""
             raise ProviderError(
-                f"{self._display_name} returned an empty answer.",
+                f"{self._display_name} returned an empty answer{suffix}.",
                 code="invalid_response",
             )
 
