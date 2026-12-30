@@ -179,6 +179,8 @@ All models use `extra="forbid"`, enum-only sprites/accessories/expressions, 6-di
 | Anthropic Claude | `AnthropicMessagesProvider` | `https://api.anthropic.com/v1/messages` | `x-api-key` + `anthropic-version`; system + user messages |
 | Command Code | registry routing | base `https://api.commandcode.ai/provider/v1`; open models → `/chat/completions`; model containing `claude` → `/messages` | Bearer; every request sends `CommandCode-Session-Id` (one per provider instance, stable across repair retry; default UUID or injected `session_id`) |
 
+**OpenAI-compatible output budget:** the default `max_tokens` cap is **8192** (a cap, not a charge) because reasoning models spend output budget on hidden reasoning before the GameSpec JSON - FreeAI `auto/coding:free` returned an empty answer with `finish_reason=length` at the old 2500 cap. The connection test uses the same tiny JSON prompt with a 1024-token cap.
+
 **Error handling and redaction:** HTTP errors map to fixed safe messages and codes — `auth_error` (401/403, not retryable), `billing_error` (402, not retryable - provider account needs credits/active billing), `rate_limited` (429, retryable), `bad_request` (400), `not_found` (404), `timeout` (408/504 or `httpx.TimeoutException`, retryable), `upstream_unavailable` (5xx, retryable), `network_error` (retryable), `invalid_response`, `config_error`. Raw upstream response bodies are never echoed; API keys appear only in auth headers (never URLs/query strings/bodies/reprs), and errors do not carry secret-bearing exception causes.
 
 **Validation + one repair retry (`api/app/generation.py`):** `generate_game(provider, idea, template_hint=..., model=..., max_repairs=1)`:

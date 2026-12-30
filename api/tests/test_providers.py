@@ -72,7 +72,7 @@ async def test_openai_compatible_contract_and_redaction() -> None:
     assert body["model"] == "gpt-test"
     assert body["response_format"] == {"type": "json_object"}
     assert body["temperature"] == 0.7
-    assert body["max_tokens"] == 2500
+    assert body["max_tokens"] == 8192
     messages = body["messages"]
     assert isinstance(messages, list)
     assert messages[0]["role"] == "system"

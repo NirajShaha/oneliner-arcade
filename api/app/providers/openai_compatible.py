@@ -31,7 +31,11 @@ class OpenAICompatibleProvider:
         json_mode: bool = True,
         timeout: float = 45.0,
         temperature: float = 0.7,
-        max_tokens: int = 2500,
+        # High enough for reasoning models to finish hidden reasoning and still
+        # emit the GameSpec JSON (e.g. FreeAI auto/coding:free returned empty
+        # content with finish_reason=length at 2500). It is a cap: models only
+        # pay for tokens they actually generate.
+        max_tokens: int = 8192,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.name = name
