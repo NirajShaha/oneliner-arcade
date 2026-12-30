@@ -58,7 +58,9 @@ _SLUG_INVALID_RE = re.compile(r"[^a-z0-9]+")
 _SLUG_BASE_MAX = 40
 _CONTROL_AND_SPACE_RE = re.compile(r"[\x00-\x1f\x7f\s]+")
 _WHITESPACE_OR_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f\s]")
-_CLIENT_PROVIDER_ERROR_CODES = frozenset({"auth_error", "bad_request", "config_error", "not_found"})
+_CLIENT_PROVIDER_ERROR_CODES = frozenset(
+    {"auth_error", "bad_request", "billing_error", "config_error", "not_found"}
+)
 
 
 def _random_suffix() -> str:

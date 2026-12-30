@@ -449,6 +449,7 @@ def test_generate_hard_stop_blocks_before_provider_call(env: GameEnv) -> None:
     ("code", "expected_status"),
     [
         ("auth_error", 400),
+        ("billing_error", 400),
         ("config_error", 400),
         ("bad_request", 400),
         ("not_found", 400),

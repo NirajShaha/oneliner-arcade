@@ -486,6 +486,7 @@ async def test_command_code_generated_session_id_is_stable_across_calls() -> Non
     ("status_code", "expected_code", "retryable"),
     [
         (401, "auth_error", False),
+        (402, "billing_error", False),
         (403, "auth_error", False),
         (429, "rate_limited", True),
         (400, "bad_request", False),

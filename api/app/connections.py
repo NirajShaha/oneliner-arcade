@@ -46,8 +46,11 @@ CONNECTION_TEST_MAX_TOKENS = 16
 _LABEL_CONFLICT_DETAIL = "You already have a connection with this label for this provider."
 _TEST_PROMPT = GamePrompt(
     idea="connection test",
-    system="You are checking an API connection. Reply with the single word OK.",
-    user="Reply with OK.",
+    system=(
+        "You are checking an API connection. Reply with a tiny JSON object "
+        'like {"ok": true} and nothing else.'
+    ),
+    user='Reply with JSON: {"ok": true}.',
 )
 _CONTROL_AND_SPACE_RE = re.compile(r"[\x00-\x1f\x7f\s]+")
 _WHITESPACE_OR_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f\s]")
