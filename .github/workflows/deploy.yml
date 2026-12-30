@@ -1,7 +1,10 @@
 name: Deploy
 
 # Runs after every push to main. Render and Vercel auto-deploy from main; this
-# workflow waits until both serve the new commit, then runs the live smoke test.
+# workflow waits until the services whose paths changed serve the new commit
+# (api/ -> Render API, web/ -> Vercel web), then runs the live smoke test.
+# Docs/root-only pushes skip the exact-SHA wait for unchanged services and only
+# check that they are healthy.
 on:
   push:
     branches: [main]
@@ -26,13 +29,43 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.5.0
 
+      - name: Determine which services changed
+        id: changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          require_api="false"
+          require_web="false"
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            before="${{ github.event.before }}"
+            after="${{ github.sha }}"
+            if [ -n "$before" ] && [ "$before" != "0000000000000000000000000000000000000000" ]; then
+              echo "Changed files:"
+              changed="$(git diff --name-only "$before" "$after")"
+              printf '%s\n' "$changed"
+              if printf '%s\n' "$changed" | grep -qE '^api/'; then require_api="true"; fi
+              if printf '%s\n' "$changed" | grep -qE '^web/'; then require_web="true"; fi
+            else
+              require_api="true"
+              require_web="true"
+            fi
+          else
+            echo "Manual dispatch: health checks + live smoke without exact-SHA waits"
+          fi
+          echo "require_api=$require_api" >> "$GITHUB_OUTPUT"
+          echo "require_web=$require_web" >> "$GITHUB_OUTPUT"
+          echo "API exact-SHA wait: $require_api | Web exact-SHA wait: $require_web"
+
       - name: Wait for Render API to serve this commit
+        if: steps.changes.outputs.require_api == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -51,7 +84,24 @@ jobs:
           echo "::error::Render API did not serve commit ${GITHUB_SHA} within 15 minutes"
           exit 1
 
+      - name: Check Render API is healthy (api/ unchanged)
+        if: steps.changes.outputs.require_api != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 12); do
+            body="$(curl -fsS --max-time 20 "$API_URL/healthz" || true)"
+            if printf '%s' "$body" | grep -q '"status":"ok"'; then
+              echo "API is healthy (deployed version unchanged by this push): $body"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Render API is not healthy"
+          exit 1
+
       - name: Wait for Vercel web to serve this commit
+        if: steps.changes.outputs.require_web == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -70,9 +120,26 @@ jobs:
           echo "::error::Vercel web did not serve commit ${GITHUB_SHA} within 10 minutes"
           exit 1
 
+      - name: Check Vercel web is healthy (web/ unchanged)
+        if: steps.changes.outputs.require_web != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 12); do
+            body="$(curl -fsS --max-time 20 "$WEB_URL/api/health" || true)"
+            if printf '%s' "$body" | grep -q '"status":"ok"'; then
+              echo "Web is healthy (deployed commit unchanged by this push): $body"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Vercel web is not healthy"
+          exit 1
+
       - name: Live smoke test
         env:
           SMOKE_WEB_URL: ${{ env.WEB_URL }}
           SMOKE_API_URL: ${{ env.API_URL }}
-          EXPECTED_SHA: ${{ github.sha }}
+          EXPECTED_API_SHA: ${{ steps.changes.outputs.require_api == 'true' && github.sha || '' }}
+          EXPECTED_WEB_SHA: ${{ steps.changes.outputs.require_web == 'true' && github.sha || '' }}
         run: bun scripts/smoke-live.ts

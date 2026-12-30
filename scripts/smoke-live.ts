@@ -4,6 +4,7 @@
 //   SMOKE_WEB_URL=https://oneliner-arcade.vercel.app \
 //   SMOKE_API_URL=https://oneliner-arcade-api.onrender.com \
 //   EXPECTED_SHA=<git sha> bun scripts/smoke-live.ts
+//   (or EXPECTED_API_SHA / EXPECTED_WEB_SHA separately for path-aware deploys)
 //
 // Checks public pages/headers, API health/readiness, Better Auth sign-up ->
 // session -> JWT -> FastAPI /api/me, Next rewrite, provider catalog, encrypted
@@ -12,7 +13,10 @@
 
 const webUrl = (process.env.SMOKE_WEB_URL ?? "http://localhost:3000").replace(/\/+$/, "");
 const apiUrl = (process.env.SMOKE_API_URL ?? "http://localhost:8000").replace(/\/+$/, "");
-const expectedSha = process.env.EXPECTED_SHA?.trim() || null;
+const expectedApiSha =
+  process.env.EXPECTED_API_SHA?.trim() || process.env.EXPECTED_SHA?.trim() || null;
+const expectedWebSha =
+  process.env.EXPECTED_WEB_SHA?.trim() || process.env.EXPECTED_SHA?.trim() || null;
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -76,9 +80,9 @@ async function checkApi(): Promise<void> {
   assert(healthResponse.status === 200, `API /healthz returned ${healthResponse.status}`);
   const health = await readJson<Health>(healthResponse);
   assert(health.status === "ok", "API /healthz status is not ok");
-  if (expectedSha) {
+  if (expectedApiSha) {
     assert(
-      shaMatches(health.version, expectedSha),
+      shaMatches(health.version, expectedApiSha),
       `API /healthz version does not match the deployed commit`,
     );
   }
@@ -100,9 +104,9 @@ async function checkWeb(): Promise<void> {
   assert(healthResponse.status === 200, `web /api/health returned ${healthResponse.status}`);
   const health = await readJson<Health>(healthResponse);
   assert(health.status === "ok", "web /api/health status is not ok");
-  if (expectedSha && health.commit !== "dev") {
+  if (expectedWebSha && health.commit !== "dev") {
     assert(
-      shaMatches(health.commit, expectedSha),
+      shaMatches(health.commit, expectedWebSha),
       "web /api/health commit does not match the deployed commit",
     );
   }
