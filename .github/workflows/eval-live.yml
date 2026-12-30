@@ -6,7 +6,28 @@ on:
       model:
         description: Gemini model id
         required: false
-        default: gemini-3.8-flash
+        default: gemini-3.5-flash-lite
+      prompt_variant:
+        description: Prompt variant to evaluate (baseline, compact or strict)
+        required: false
+        type: choice
+        options:
+          - baseline
+          - compact
+          - strict
+        default: baseline
+      delay_seconds:
+        description: Pause between cases in seconds (free-tier pacing)
+        required: false
+        default: "4"
+      retry_attempts:
+        description: Attempts per case for retryable provider errors
+        required: false
+        default: "4"
+      retry_backoff_seconds:
+        description: Base retry backoff in seconds (doubles each attempt)
+        required: false
+        default: "8"
       min_schema:
         description: Minimum schema validity rate
         required: false
@@ -52,6 +73,10 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           EVAL_MODEL: ${{ inputs.model }}
+          EVAL_PROMPT_VARIANT: ${{ inputs.prompt_variant }}
+          EVAL_DELAY_SECONDS: ${{ inputs.delay_seconds }}
+          EVAL_RETRY_ATTEMPTS: ${{ inputs.retry_attempts }}
+          EVAL_RETRY_BACKOFF_SECONDS: ${{ inputs.retry_backoff_seconds }}
           MIN_SCHEMA: ${{ inputs.min_schema }}
           MIN_PLAYABILITY: ${{ inputs.min_playability }}
           MIN_SAFETY: ${{ inputs.min_safety }}
@@ -61,8 +86,12 @@ jobs:
           uv run python -m evals.run \
             --provider gemini \
             --model "$EVAL_MODEL" \
+            --prompt-variant "$EVAL_PROMPT_VARIANT" \
             --out evals/reports/live-gemini.json \
             --markdown evals/reports/live-gemini.md \
+            --retry-attempts "$EVAL_RETRY_ATTEMPTS" \
+            --retry-backoff-seconds "$EVAL_RETRY_BACKOFF_SECONDS" \
+            --delay-seconds "$EVAL_DELAY_SECONDS" \
             --min-schema "$MIN_SCHEMA" \
             --min-playability "$MIN_PLAYABILITY" \
             --min-safety "$MIN_SAFETY" \

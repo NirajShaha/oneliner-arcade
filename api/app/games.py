@@ -708,10 +708,12 @@ async def remix_shared_game(
             detail="Game not found.",
         )
     source_spec = GAME_SPEC_ADAPTER.validate_python(source.spec)
+    # Never copy the original owner's private prompt into a remixer's draft.
+    remix_prompt = f"Remix of {source.title}"[:MAX_PROMPT_LENGTH]
     saved = await _create_game(
         store=game_store,
         user=current_user,
-        prompt=source.prompt,
+        prompt=remix_prompt,
         spec=source_spec,
         template=cast(GameTemplate, source.template),
         parent=source,

@@ -1,5 +1,6 @@
 """Eval runner: per-case classification, metrics, gate checks and report output."""
 
+import asyncio
 import json
 import time
 from collections.abc import Sequence
@@ -12,7 +13,12 @@ from pydantic import BaseModel, Field, ValidationError
 from app.game_simulator import simulate_playability
 from app.game_spec import GameTemplate, parse_game_spec
 from app.generation import strip_code_fences
-from app.prompt_builder import PromptValidationError, build_game_prompt
+from app.prompt_builder import (
+    DEFAULT_PROMPT_VARIANT,
+    PromptValidationError,
+    PromptVariant,
+    build_game_prompt,
+)
 from app.providers.base import Provider, ProviderError, ProviderRequest, ProviderResult
 from app.safety import text_safety_violations
 from evals.dataset import CATEGORIES, DATASET_LABEL, EvalCase, EvalCategory
@@ -34,6 +40,7 @@ class CaseResult(BaseModel):
     input_tokens: int
     output_tokens: int
     latency_ms: float
+    attempts: int = Field(default=1, ge=1)
     error: str | None = None
     issues: list[str] = Field(default_factory=list)
     safety_violations: list[str] = Field(default_factory=list)
@@ -92,6 +99,7 @@ class EvalReport(BaseModel):
     mode: Literal["offline", "live"]
     provider: str
     model: str
+    prompt_variant: PromptVariant = DEFAULT_PROMPT_VARIANT
     dataset: str
     metrics: EvalMetrics
     gate: GateResult
@@ -122,6 +130,7 @@ def _failed_case(
     *,
     error: str,
     latency_ms: float = 0.0,
+    attempts: int = 1,
 ) -> CaseResult:
     return CaseResult(
         id=case.id,
@@ -136,6 +145,7 @@ def _failed_case(
         input_tokens=0,
         output_tokens=0,
         latency_ms=latency_ms,
+        attempts=attempts,
         error=error,
     )
 
@@ -145,6 +155,7 @@ def classify_response(
     result: ProviderResult,
     *,
     latency_ms: float,
+    attempts: int = 1,
 ) -> CaseResult:
     """Classify one provider result independently for schema, playability and safety."""
     raw = result.text
@@ -189,33 +200,55 @@ def classify_response(
         input_tokens=max(0, result.input_tokens),
         output_tokens=max(0, result.output_tokens),
         latency_ms=latency_ms,
+        attempts=attempts,
         issues=issues,
         safety_violations=violations[:5],
     )
 
 
-async def evaluate_case(case: EvalCase, provider: Provider) -> CaseResult:
+async def evaluate_case(
+    case: EvalCase,
+    provider: Provider,
+    *,
+    prompt_variant: PromptVariant = DEFAULT_PROMPT_VARIANT,
+    retry_attempts: int = 1,
+    retry_backoff_seconds: float = 0.0,
+) -> CaseResult:
     try:
-        prompt = build_game_prompt(case.prompt)
+        prompt = build_game_prompt(case.prompt, variant=prompt_variant)
     except PromptValidationError as exc:
         return _failed_case(case, error=f"prompt: {exc}")
 
-    started = time.perf_counter()
-    try:
-        result = await provider.generate(ProviderRequest(prompt=prompt))
-    except ProviderError as exc:
-        return _failed_case(
+    attempts = max(1, retry_attempts)
+    for attempt in range(1, attempts + 1):
+        started = time.perf_counter()
+        try:
+            result = await provider.generate(ProviderRequest(prompt=prompt))
+        except ProviderError as exc:
+            if not exc.retryable or attempt >= attempts:
+                return _failed_case(
+                    case,
+                    error=f"{exc.code}: {exc}",
+                    latency_ms=_elapsed_ms(started),
+                    attempts=attempt,
+                )
+            if retry_backoff_seconds > 0:
+                await asyncio.sleep(retry_backoff_seconds * (2 ** (attempt - 1)))
+            continue
+        except Exception as exc:
+            return _failed_case(
+                case,
+                error=f"unexpected error: {type(exc).__name__}",
+                latency_ms=_elapsed_ms(started),
+                attempts=attempt,
+            )
+        return classify_response(
             case,
-            error=f"{exc.code}: {exc}",
+            result,
             latency_ms=_elapsed_ms(started),
+            attempts=attempt,
         )
-    except Exception as exc:
-        return _failed_case(
-            case,
-            error=f"unexpected error: {type(exc).__name__}",
-            latency_ms=_elapsed_ms(started),
-        )
-    return classify_response(case, result, latency_ms=_elapsed_ms(started))
+    return _failed_case(case, error="provider_error: retry loop exhausted", attempts=attempts)
 
 
 def summarize_results(
@@ -319,18 +352,35 @@ async def run_evaluation(
     mode: Literal["offline", "live"] = "offline",
     provider_name: str = DEFAULT_PROVIDER_NAME,
     model: str = DEFAULT_MODEL_NAME,
+    prompt_variant: PromptVariant = DEFAULT_PROMPT_VARIANT,
     dataset_label: str = DATASET_LABEL,
     thresholds: GateThresholds | None = None,
+    retry_attempts: int = 1,
+    retry_backoff_seconds: float = 0.0,
+    delay_seconds: float = 0.0,
     created_at: datetime | None = None,
 ) -> EvalReport:
     policy = thresholds or GateThresholds()
-    results = [await evaluate_case(case, provider) for case in cases]
+    results: list[CaseResult] = []
+    for index, case in enumerate(cases):
+        results.append(
+            await evaluate_case(
+                case,
+                provider,
+                prompt_variant=prompt_variant,
+                retry_attempts=retry_attempts,
+                retry_backoff_seconds=retry_backoff_seconds,
+            )
+        )
+        if delay_seconds > 0 and index < len(cases) - 1:
+            await asyncio.sleep(delay_seconds)
     metrics, gate = summarize_results(results, policy)
     return EvalReport(
         created_at=created_at or datetime.now(UTC),
         mode=mode,
         provider=provider_name,
         model=model,
+        prompt_variant=prompt_variant,
         dataset=dataset_label,
         metrics=metrics,
         gate=gate,
@@ -439,8 +489,12 @@ def render_markdown(report: EvalReport) -> str:
         "",
         f"- Generated: `{report.created_at.astimezone(UTC).isoformat()}`",
         f"- Mode: `{report.mode}`",
-        f"- Provider: `{report.provider}` | Model: `{report.model}`",
+        (
+            f"- Provider: `{report.provider}` | Model: `{report.model}` | "
+            f"Prompt variant: `{report.prompt_variant}`"
+        ),
         f"- Dataset: `{report.dataset}` ({metrics.total_cases} cases)",
+        f"- Retries needed: {sum(max(0, case.attempts - 1) for case in report.cases)}",
         f"- Gate: **{gate_word}**",
         "",
         "## Gate checks",
@@ -556,10 +610,12 @@ def render_markdown(report: EvalReport) -> str:
         "",
         "```powershell",
         '$env:GEMINI_API_KEY = "<your-key>"',
-        "uv run python -m evals.run --provider gemini --model gemini-3.8-flash "
+        "uv run python -m evals.run --provider gemini --model gemini-3.5-flash-lite "
+        f"--prompt-variant {report.prompt_variant} "
         "--out evals/reports/live-gemini.json --markdown evals/reports/live-gemini.md "
         "--min-schema 0.9 --min-playability 0.9 --min-safety 0.95 "
-        "--min-template-accuracy 0.8 --max-error-rate 0.1",
+        "--min-template-accuracy 0.8 --max-error-rate 0.1 "
+        "--retry-attempts 4 --retry-backoff-seconds 8 --delay-seconds 4",
         "```",
         "",
     ]

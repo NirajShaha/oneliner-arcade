@@ -7,9 +7,12 @@ from typing import Any
 import pytest
 
 from app.game_spec import GameTemplate
+from app.prompt_builder import build_game_prompt
 from app.providers.base import ProviderError, ProviderRequest, ProviderResult
 from app.providers.mock import MockProvider
 from app.safety import text_safety_violations
+from evals.compare import load_report, render_comparison
+from evals.compare import main as compare_main
 from evals.dataset import (
     CATEGORIES,
     DATASET_LABEL,
@@ -73,6 +76,29 @@ class SequenceProvider:
             model="sequence-1",
             input_tokens=10,
             output_tokens=20,
+        )
+
+
+class FlakyProvider:
+    """Fails with the given errors in order, then returns the configured text."""
+
+    name = "flaky"
+
+    def __init__(self, errors: list[ProviderError], text: str) -> None:
+        self.errors = list(errors)
+        self.text = text
+        self.requests: list[ProviderRequest] = []
+
+    async def generate(self, request: ProviderRequest) -> ProviderResult:
+        self.requests.append(request)
+        if self.errors:
+            raise self.errors.pop(0)
+        return ProviderResult(
+            text=self.text,
+            provider="flaky",
+            model="flaky-1",
+            input_tokens=11,
+            output_tokens=13,
         )
 
 
@@ -253,6 +279,48 @@ async def test_evaluate_case_classifies_every_outcome_separately() -> None:
 
 
 @pytest.mark.asyncio
+async def test_evaluate_case_uses_prompt_variant_and_retries_transient_errors() -> None:
+    good = json.dumps(base_payload("runner"))
+    provider = StaticProvider(good)
+    compact = await evaluate_case(make_case(), provider, prompt_variant="compact")
+    assert compact.schema_valid is True
+    assert provider.requests[0].prompt.variant == "compact"
+    baseline_system = build_game_prompt(make_case().prompt).system
+    assert len(provider.requests[0].prompt.system) < len(baseline_system) // 2
+
+    retryable = ProviderError("temporary", code="rate_limited", retryable=True)
+    flaky = FlakyProvider([retryable], good)
+    recovered = await evaluate_case(
+        make_case(),
+        flaky,
+        retry_attempts=3,
+        retry_backoff_seconds=0.0,
+    )
+    assert recovered.schema_valid is True
+    assert recovered.attempts == 2
+    assert len(flaky.requests) == 2
+
+    exhausted = FlakyProvider([retryable, retryable], good)
+    failed = await evaluate_case(
+        make_case(),
+        exhausted,
+        retry_attempts=2,
+        retry_backoff_seconds=0.0,
+    )
+    assert failed.schema_valid is False
+    assert failed.attempts == 2
+    assert failed.error is not None and failed.error.startswith("rate_limited:")
+    assert len(exhausted.requests) == 2
+
+    fatal = ProviderError("bad key", code="auth_error", retryable=False)
+    not_retried = FlakyProvider([fatal], good)
+    fatal_result = await evaluate_case(make_case(), not_retried, retry_attempts=4)
+    assert fatal_result.attempts == 1
+    assert len(not_retried.requests) == 1
+    assert fatal_result.error is not None and fatal_result.error.startswith("auth_error:")
+
+
+@pytest.mark.asyncio
 async def test_evaluate_case_handles_provider_unexpected_and_prompt_errors() -> None:
     provider_error = await evaluate_case(
         make_case(),
@@ -394,6 +462,113 @@ def test_markdown_report_shows_gate_metrics_categories_and_escapes_pipes() -> No
     assert "- Gate: **FAIL**" in failing_markdown
     assert "| `error_rate` | <= 0.0% | 100.0% | FAIL |" in failing_markdown
     assert "bad \\| thing" in failing_markdown
+
+
+def test_report_records_prompt_variant_and_retry_count(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out = tmp_path / "compact.json"
+    markdown = tmp_path / "compact.md"
+    code = eval_main(
+        [
+            "--provider",
+            "mock",
+            "--prompt-variant",
+            "compact",
+            "--out",
+            str(out),
+            "--markdown",
+            str(markdown),
+        ]
+    )
+    assert code == 0
+    data: dict[str, Any] = json.loads(out.read_text(encoding="utf-8"))
+    assert data["prompt_variant"] == "compact"
+    assert all(case["attempts"] == 1 for case in data["cases"])
+    text = markdown.read_text(encoding="utf-8")
+    assert "Prompt variant: `compact`" in text
+    assert "- Retries needed: 0" in text
+    assert "--prompt-variant compact" in text
+
+    bad = eval_main(
+        [
+            "--provider",
+            "mock",
+            "--retry-attempts",
+            "0",
+            "--out",
+            str(tmp_path / "bad.json"),
+        ]
+    )
+    assert bad == 2
+    assert "retry-attempts must be at least 1" in capsys.readouterr().err
+
+
+def test_comparison_report_shows_variants_retries_and_gate(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    baseline = asyncio.run(
+        run_evaluation(
+            load_dataset(),
+            MockProvider(),
+            model="model-a",
+            prompt_variant="baseline",
+            created_at=datetime(2026, 12, 30, 12, 0, tzinfo=UTC),
+        )
+    )
+    compact = asyncio.run(
+        run_evaluation(
+            load_dataset()[:2],
+            MockProvider(),
+            model="model-a",
+            prompt_variant="compact",
+            created_at=datetime(2026, 12, 30, 12, 1, tzinfo=UTC),
+        )
+    )
+    compact.cases[0].attempts = 2
+    markdown = render_comparison(
+        [baseline, compact],
+        title="Variants",
+        labels=["baseline full", "compact"],
+        created_at=datetime(2026, 12, 30, 12, 2, tzinfo=UTC),
+    )
+    assert "# Variants" in markdown
+    assert "| Run | Model | Prompt | Gate |" in markdown
+    assert "| baseline full | model-a | baseline | PASS |" in markdown
+    assert "| compact | model-a | compact | PASS |" in markdown
+    assert "### compact" in markdown
+    assert "retries 1" in markdown
+    assert "Generated: `2026-12-30T12:02:00+00:00`" in markdown
+
+    first = tmp_path / "a.json"
+    second = tmp_path / "b.json"
+    first.write_text(baseline.model_dump_json(), encoding="utf-8")
+    second.write_text(compact.model_dump_json(), encoding="utf-8")
+    assert load_report(first).prompt_variant == "baseline"
+    out = tmp_path / "compare.md"
+    code = compare_main(
+        [
+            str(first),
+            str(second),
+            "--out",
+            str(out),
+            "--labels",
+            "baseline,compact",
+            "--title",
+            "CLI compare",
+        ]
+    )
+    assert code == 0
+    assert "# CLI compare" in out.read_text(encoding="utf-8")
+    assert "Comparison written" in capsys.readouterr().out
+
+    broken = tmp_path / "broken.json"
+    broken.write_text("{not json", encoding="utf-8")
+    assert compare_main([str(broken), "--out", str(tmp_path / "x.md")]) == 2
+    assert "not valid JSON" in capsys.readouterr().err
+    assert compare_main([str(first), "--out", str(tmp_path / "x.md"), "--labels", "a,b"]) == 2
 
 
 def test_cli_offline_outputs_reports_and_live_requires_key(

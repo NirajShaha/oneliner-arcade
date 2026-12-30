@@ -240,7 +240,8 @@ def test_games_full_flow_against_real_postgres() -> None:
             assert remix["parent_slug"] == slug
             assert remix["derivation"] == "remix"
             assert remix["spec"] == created["spec"]
-            assert remix["prompt"] == created["prompt"]
+            assert remix["prompt"] == f"Remix of {created['title']}"
+            assert remix["prompt"] != created["prompt"]
             assert len(factory.calls) == 2
             other_summary = client.get("/api/usage/summary", headers=h(other)).json()
             assert other_summary["usage"]["daily_generations"] == 0
