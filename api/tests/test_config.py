@@ -1,6 +1,8 @@
+import pytest
+from pydantic import ValidationError
 from pytest import MonkeyPatch
 
-from app.config import Settings
+from app.config import Settings, normalize_async_database_url
 
 
 def test_settings_defaults_are_development_safe() -> None:
@@ -11,6 +13,7 @@ def test_settings_defaults_are_development_safe() -> None:
     assert settings.git_sha == "dev"
     assert settings.database_url == "postgresql+asyncpg://arcade:arcade@localhost:5432/arcade"
     assert settings.db_connect_timeout_seconds == 3.0
+    assert settings.better_auth_jwks_url is None
 
 
 def test_settings_read_environment_overrides(monkeypatch: MonkeyPatch) -> None:
@@ -25,3 +28,46 @@ def test_settings_read_environment_overrides(monkeypatch: MonkeyPatch) -> None:
     assert settings.app_env == "test"
     assert settings.database_url == "postgresql+asyncpg://user:pass@db:5432/testdb"
     assert settings.db_connect_timeout_seconds == 1.5
+
+
+def test_database_url_normalizes_hosted_postgres_url() -> None:
+    assert (
+        normalize_async_database_url(
+            "postgresql://user:pass@ep-demo.neon.tech/neondb?sslmode=require&channel_binding=require"
+        )
+        == "postgresql+asyncpg://user:pass@ep-demo.neon.tech/neondb?ssl=require"
+    )
+    assert (
+        normalize_async_database_url("postgres://user:pass@host/db")
+        == "postgresql+asyncpg://user:pass@host/db"
+    )
+    assert (
+        normalize_async_database_url("postgresql+asyncpg://arcade:arcade@localhost:5432/arcade")
+        == "postgresql+asyncpg://arcade:arcade@localhost:5432/arcade"
+    )
+
+
+def test_settings_normalize_database_url_from_environment(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setenv(
+        "DATABASE_URL",
+        "postgresql://user:pass@ep-demo.neon.tech/neondb?sslmode=require&channel_binding=require",
+    )
+
+    settings = Settings(_env_file=None)
+
+    assert (
+        settings.database_url
+        == "postgresql+asyncpg://user:pass@ep-demo.neon.tech/neondb?ssl=require"
+    )
+
+
+def test_production_requires_real_encryption_key() -> None:
+    with pytest.raises(ValidationError, match="CONNECTIONS_ENCRYPTION_KEY"):
+        Settings(_env_file=None, app_env="production")
+
+    settings = Settings(
+        _env_file=None,
+        app_env="production",
+        connections_encryption_key="MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+    )
+    assert settings.app_env == "production"

@@ -1,0 +1,78 @@
+name: Deploy
+
+# Runs after every push to main. Render and Vercel auto-deploy from main; this
+# workflow waits until both serve the new commit, then runs the live smoke test.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  API_URL: https://oneliner-arcade-api.onrender.com
+  WEB_URL: https://oneliner-arcade.vercel.app
+
+jobs:
+  deploy:
+    name: Wait for deploy + live smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+
+      - name: Wait for Render API to serve this commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Waiting for $API_URL/healthz to report ${GITHUB_SHA}..."
+          for attempt in $(seq 1 60); do
+            body="$(curl -fsS --max-time 10 "$API_URL/healthz" || true)"
+            if printf '%s' "$body" | grep -q "\"version\":\"${GITHUB_SHA}\""; then
+              echo "API is live: $body"
+              exit 0
+            fi
+            if [ $((attempt % 4)) -eq 0 ]; then
+              echo "attempt $attempt/60: API not on this commit yet (body: ${body:-unreachable})"
+            fi
+            sleep 15
+          done
+          echo "::error::Render API did not serve commit ${GITHUB_SHA} within 15 minutes"
+          exit 1
+
+      - name: Wait for Vercel web to serve this commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Waiting for $WEB_URL/api/health to report ${GITHUB_SHA}..."
+          for attempt in $(seq 1 40); do
+            body="$(curl -fsS --max-time 10 "$WEB_URL/api/health" || true)"
+            if printf '%s' "$body" | grep -q "\"commit\":\"${GITHUB_SHA}\""; then
+              echo "Web is live: $body"
+              exit 0
+            fi
+            if [ $((attempt % 4)) -eq 0 ]; then
+              echo "attempt $attempt/40: web not on this commit yet (body: ${body:-unreachable})"
+            fi
+            sleep 15
+          done
+          echo "::error::Vercel web did not serve commit ${GITHUB_SHA} within 10 minutes"
+          exit 1
+
+      - name: Live smoke test
+        env:
+          SMOKE_WEB_URL: ${{ env.WEB_URL }}
+          SMOKE_API_URL: ${{ env.API_URL }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: bun scripts/smoke-live.ts

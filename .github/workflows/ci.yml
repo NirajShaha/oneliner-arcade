@@ -223,3 +223,14 @@ jobs:
           name: playwright-report
           path: web/playwright-report
           retention-days: 7
+
+  docker:
+    name: Docker images build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build API image
+        run: docker build -t oneliner-arcade-api:ci ./api
+      - name: Build web image
+        run: docker build -t oneliner-arcade-web:ci ./web
