@@ -8,8 +8,10 @@ title = "oneliner-arcade"
 useDefault = true
 
 [allowlist]
-description = "Throwaway fake provider keys used in E2E tests (never real credentials)"
+description = "Throwaway fake provider keys and local-dev/test constants used in tests (never real credentials)"
 regexes = [
   '''sk-e2e-asha-12345678''',
   '''sk-e2e-ravi-87654321''',
+  '''b25lbGluZXItYXJjYWRlLWxvY2FsLWRldi1rZXkhISE=''',
+  '''MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=''',
 ]

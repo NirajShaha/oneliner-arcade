@@ -95,9 +95,9 @@ def create_app(
         resolved.connections_encryption_key
     )
     application.state.provider_factory = provider_factory or build_provider
-    auth_base = resolved.better_auth_url.rstrip("/")
+    jwks_base = (resolved.better_auth_jwks_url or resolved.better_auth_url).rstrip("/")
     application.state.jwks_source = jwks_source or JWKSProvider(
-        f"{auth_base}/api/auth/jwks",
+        f"{jwks_base}/api/auth/jwks",
         cache_ttl_seconds=resolved.better_auth_jwks_cache_seconds,
         timeout_seconds=resolved.better_auth_jwks_timeout_seconds,
     )
