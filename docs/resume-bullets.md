@@ -42,7 +42,7 @@
 ## Honest limitations / don't overclaim
 
 - **Live on free tiers only, not a launch-ready service:** Render API sleeps after 15 min idle (~30-60 s cold start), Neon computes scales to zero, no custom domain, 512 MB Render instance, no SLA/uptime monitoring/Sentry for this project. Live smoke does not call a real AI provider (BYOK) or test generate/publish/OG/daily-vote end-to-end; use your own key on the live UI or the local MockProvider E2E. Each smoke run leaves one synthetic `smoke+...@example.com` auth user row.
-- **Live OAuth/social login not configured:** email/password works on the live site; GitHub/Google buttons remain hidden until OAuth app credentials are set (callback URLs documented in README/runbook). Vercel preview deployments are build-only (no production secrets).
+- **Live OAuth:** GitHub and Google login/sign-up are enabled on the live production site (Vercel Production Secrets; callbacks `https://oneliner-arcade.vercel.app/api/auth/callback/github` and `.../google`). Vercel preview deployments are build-only (no production secrets); local dev can use its own OAuth app or email/password.
 - **CSP still allows `'unsafe-inline'`** for Next.js inline scripts/styles; nonce-based CSP is deferred.
 - **No global/IP rate limiting, WAF or CAPTCHA**; usage limits are per-user before provider calls. Public social endpoints (like/play) have no IP throttle yet.
 - **No email verification/password reset/MFA** configured yet; no automated DB backup schedule/account deletion/export.
