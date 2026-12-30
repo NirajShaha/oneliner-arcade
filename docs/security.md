@@ -1,6 +1,6 @@
 # OneLine Arcade security notes
 
-Scope: OneLine Arcade project 3 (FastAPI API + Next.js web + PostgreSQL + BYOK AI providers). This is a portfolio application built at $0 local cost; it is not a hosted production service yet (deployment is Session 18). The notes describe what is implemented, what is verified by tests, and the gaps to close before a public launch.
+Scope: OneLine Arcade project 3 (FastAPI API + Next.js web + PostgreSQL + BYOK AI providers). This is a portfolio application built at $0 and deployed on free tiers (Vercel web `https://oneliner-arcade.vercel.app`, Render API `https://oneliner-arcade-api.onrender.com`, Neon Postgres 17) since Session 18. It is still a portfolio demo, not a hardened commercial production service. The notes describe what is implemented, what is verified by tests/live smoke, and the gaps before a wide public launch.
 
 ## 1. Assets and trust boundaries
 
@@ -10,9 +10,11 @@ Scope: OneLine Arcade project 3 (FastAPI API + Next.js web + PostgreSQL + BYOK A
 | User provider API keys | Postgres `public.connections` (encrypted) | AES-256-GCM with per-record nonce + AAD bound to user/connection/provider/version; write-only API; masked last 4 only |
 | Prompts + game specs | Postgres `public.games` | Owner can read own prompts via `/api/games`; **never** returned on public share/gallery/daily responses |
 | Usage records / limits / alerts | Postgres `public.usage_*` | Owner-scoped; enforced before provider calls |
-| Master keys (`BETTER_AUTH_SECRET`, `CONNECTIONS_ENCRYPTION_KEY`) | Environment only | Never in DB, repo or logs; local dev fallbacks exist for convenience only |
-| Session/JWT signing keys | Better Auth `auth.jwks` (DB) | EdDSA; public JWKS exposed intentionally at `/api/auth/jwks`; private keys stay in auth schema/Next server |
-| Browser session | Better Auth cookies | Same-origin app; API trusts only verified JWT, not cookies |
+| Master keys (`BETTER_AUTH_SECRET`, `CONNECTIONS_ENCRYPTION_KEY`) | Host env only (Vercel Production / Render; local `.env*`) | Never in DB, repo, GitHub Actions or logs. Generated random 32-byte base64 keys for hosted deploy; API refuses `APP_ENV=production` with its built-in local key. Web has a local-dev secret fallback in code (gap: no production guard there yet; hosted env sets a random secret) |
+| Hosted database URL | Vercel Production + Render env stores, local gitignored `.env` | Never committed; Neon TLS params normalized for asyncpg (`sslmode=require` -> `ssl=require`, drops `channel_binding`) |
+| Session/JWT signing keys | Better Auth `auth.jwks` (DB) | EdDSA; public JWKS exposed intentionally at `/api/auth/jwks`; private keys encrypted with `BETTER_AUTH_SECRET` and stay in auth schema/Next server |
+| Browser session | Better Auth cookies | Same-origin app (HTTPS in production); API trusts only verified JWT, not cookies |
+| Deploy/version probe | Web `/api/health` returns only `{status, commit}` | Commit SHA is already public via git; no env values or secrets exposed |
 
 Trust boundaries:
 
@@ -33,7 +35,7 @@ Trust boundaries:
 
 - Keys are supplied via **write-only** endpoints: `api_key` is a Pydantic `SecretStr` on input; responses return only `api_key_masked` (`••••` + last 4) and `key_last4`. Validation errors on `api_key` are sanitized in `main.py` (input/ctx stripped, fixed message).
 - **Encryption at rest:** AES-256-GCM (`cryptography` `AESGCM`) with a random 96-bit nonce per encryption. AAD is a canonical JSON tuple `["connection", version, user_id, connection_id, provider]`, so copying a row to another user/connection/provider or tampering fails authentication (`DecryptionError` → safe `409`).
-- **Master key:** `CONNECTIONS_ENCRYPTION_KEY` is 32 bytes base64 or 64-char hex decoded at startup and kept in server memory only; `ConnectionCipher.__repr__` is redacted. Key rotation requires re-encrypting existing rows (currently users re-save; see runbook). Losing the master key only loses stored provider keys (users can re-enter them).
+- **Master key:** `CONNECTIONS_ENCRYPTION_KEY` is 32 bytes base64 or 64-char hex decoded at startup and kept in server memory only; `ConnectionCipher.__repr__` is redacted. In production (`APP_ENV=production`) the API refuses to boot if the key is still the built-in local-dev fallback (`Settings` model validator, unit-tested); hosted Render uses a freshly generated base64 key stored only in Render's env store. Key rotation requires re-encrypting existing rows (currently users re-save; see runbook). Losing the master key only loses stored provider keys (users can re-enter them).
 - **Least privilege in memory:** keys are decrypted only inside a generation/test request and never logged. `ConnectionRecord` responses never include ciphertext or raw key. Provider factory receives key as an argument; tests assert request headers/body/repr/DB/logs never contain the raw key.
 - **Connection test:** uses `max_tokens=16` and a fixed tiny prompt; stores only safe status/last error fields.
 - **No server-owned fallback key:** every generation requires the caller's own connection; there is no environment key used for user generations.
@@ -70,17 +72,18 @@ Trust boundaries:
 
 ## 8. Dependency, secret and test hygiene
 
-- **Secret scanning:** gitleaks v3 full-history scan runs on every PR/push (`Secret scan` check, `.gitleaks.toml`). `.env*` ignored except `.env.example`. `.gitleaks.toml` has an exact allowlist only for two historical fake E2E provider strings (removed from code and built via `testProviderKey()` helper now).
-- **Tests/E2E use no real credentials:** E2E uses `api/tests/mock_app.py` (`MockProviderFactory`) and fake `unit-test-*` keys; `eval-live.yml` is manual and reads `GEMINI_API_KEY` from GitHub secrets only (never prints it; live reports store metrics/results, not keys or raw outputs). Live reports committed in this session were generated locally and contain no key.
-- **CI checks:** gitleaks, API (ruff/format/mypy/pytest + offline mock eval gate), Web (lint/typecheck/unit tests/build/auth smoke), E2E (Postgres + mock API + standalone web + Playwright/axe/headers). Branch protection requires all four.
-- **Gaps:** no `bun audit`/pip-audit dependency vulnerability scan and no Dependabot config in this repo yet; no signed images/SBOM (deployment work). Add both before/with public deployment.
+- **Secret scanning:** gitleaks v3 full-history scan runs on every PR/push (`Secret scan` check, `.gitleaks.toml`). `.env*` ignored except `.env.example` and `.env.prod.example` (placeholders only). `.gitleaks.toml` has an exact allowlist only for two historical fake E2E provider strings (removed from code, built via `testProviderKey()` helper) and two removed fake local-dev/test base64 constants (no real credentials). Production secrets were generated locally and written directly to host env stores; they are not in git, docs, workflow files or chat.
+- **Tests/E2E/smoke use no real credentials:** E2E uses `api/tests/mock_app.py` (`MockProviderFactory`) and fake `unit-test-*` keys; `scripts/smoke-live.ts` creates one synthetic `smoke+...@example.com` user with a random runtime password, stores a runtime-built fake provider key, checks the masked response (asserting the raw key is not echoed), then deletes the connection; it never prints passwords, cookies, JWTs or keys. `eval-live.yml` is manual and reads `GEMINI_API_KEY` from GitHub secrets only (never prints it; live reports store metrics/results, not keys or raw outputs); live reports committed were generated locally and contain no key.
+- **CI checks:** gitleaks, API (ruff/format/mypy/pytest 281 total with Postgres + offline mock eval gate), Web (lint/typecheck/unit tests/build/auth smoke), E2E (Postgres + mock API + standalone web + Playwright/axe/headers), plus an advisory Docker build job for both images. Branch protection requires the first four. Deploy workflow (`deploy.yml`) runs only on `main` and holds no app or DB secrets.
+- **Gaps:** no `bun audit`/pip-audit dependency vulnerability scan, no Dependabot config, no signed images/SBOM or image vulnerability scan in this repo yet; no WAF/edge rate limiting or continuous error monitoring; Vercel preview deployments lack production env (build-only). Add dependency/supply-chain scanning and edge protections before a wide launch.
 
 ## 9. Privacy and logging
 
 - API access logs include method, path, status code, duration, request id — **not** bodies, prompts, query strings or headers. Application errors are mapped to safe messages; raw provider responses/bodies/headers are not echoed.
 - Stored data: auth users/sessions/accounts, encrypted connections, usage events/limits/alerts, games (owner prompt + public spec), daily themes/submissions/votes/likes. No analytics/tracking pixels, no email sending configured.
-- Deletion: owner can soft-delete games (`status=removed`, hidden publicly; prompt remains in DB for ownership/audit). Connection delete removes encrypted key. No self-service account deletion/data export yet — add for production/GDPR-style requirements.
-- Backups/DB dumps contain encrypted provider keys (safe only with separate `CONNECTIONS_ENCRYPTION_KEY`), prompts and user emails — treat as sensitive; encrypt backups and restrict access.
+- Deletion: owner can soft-delete games (`status=removed`, hidden publicly; prompt remains in DB for ownership/audit). Connection delete removes encrypted key. No self-service account deletion/data export yet - add for production/GDPR-style requirements.
+- Backups/DB dumps contain encrypted provider keys (safe only with separate `CONNECTIONS_ENCRYPTION_KEY`), prompts and user emails - treat as sensitive; encrypt backups and restrict access.
+- **Hosted deployment (Session 18):** free-tier hosting means Render API sleeps after 15 min idle and Neon compute scales to zero; production env vars live only in Vercel Production and Render. All public traffic is HTTPS (HSTS sent by Next; Render/Vercel terminate TLS). Next rewrites proxy `/api/arcade/*` same-origin to the Render API over HTTPS; no CORS middleware is exposed. FastAPI fetches JWKS from the public Vercel origin. Live smoke adds one synthetic auth user per run and removes its temporary connection; synthetic accounts remain in `auth.user` until manually cleaned. The hosted demo does not enable GitHub/Google OAuth, per-IP throttling, WAF, automated backups or account deletion, and live smoke does not call real AI providers (BYOK only).
 
 ## 10. Security testing map
 
@@ -88,10 +91,12 @@ Trust boundaries:
 |---|---|
 | Auth/JWT/JWKS | `api/tests/test_auth.py` (valid/expired/issuer/audience/alg/kid/503), web auth smoke, E2E full sign-up/sign-in |
 | Key encryption/masking/redaction | `api/tests/test_crypto.py`, `test_connections.py`, `test_providers.py`, `test_games.py` (raw key absent from responses/logs/DB) |
+| Config / production guards | `api/tests/test_config.py` (hosted Postgres URL normalization incl. `sslmode`/`channel_binding`, production rejects local encryption fallback) |
 | Usage atomic hard stop | `test_usage_logic.py`, `test_usage.py`, `test_usage_postgres.py` |
 | Public data shape | `test_daily.py` (`PUBLIC_GAME_KEYS` exact, no prompt/id/user_id), `test_games.py` |
 | GameSpec/safety | `test_game_spec.py`, `test_safety.py`, `test_evals.py`, offline mock baseline + live comparison |
-| Web headers/CSP/a11y | Playwright `public.spec.ts`, `accessibility.spec.ts`, `mobile.spec.ts` |
+| Web headers/CSP/a11y | Playwright `public.spec.ts`, `accessibility.spec.ts`, `mobile.spec.ts`; live smoke asserts CSP without `unsafe-eval`, HSTS, X-Frame-Options, nosniff |
+| Hosted live checks | `Deploy` workflow commit-SHA wait + `scripts/smoke-live.ts` (16 checks incl. auth -> JWT -> FastAPI `/api/arcade/me`, encrypted connection create/delete, password/token/key non-disclosure); Deploy #1 + CI #79 green on `a567821` |
 | Secret scan | CI gitleaks job on full history |
 
 ## 11. Reporting a vulnerability

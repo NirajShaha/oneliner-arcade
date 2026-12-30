@@ -1,8 +1,10 @@
 # OneLine Arcade runbook
 
-How to run, check, debug, back up and recover OneLine Arcade. The app is **local-first today** (Docker Compose Postgres + FastAPI + Next.js). Hosted deployment is Session 18; the health checks, env rules, backup steps and incident playbooks below apply there too. Keep secrets out of chat, logs and git.
+How to run, check, debug, back up and recover OneLine Arcade locally and on its **$0 hosted deployment** (Vercel web + Render API + Neon Postgres 17). Keep secrets out of chat, logs and git.
 
 ## 1. Service map
+
+### Local
 
 | Service | Where | Port | Health check | Notes |
 |---|---|---|---|---|
@@ -10,6 +12,16 @@ How to run, check, debug, back up and recover OneLine Arcade. The app is **local
 | FastAPI API | `cd api; uv run uvicorn app.main:app --reload` | 8000 | `GET /healthz` (no DB), `GET /readyz` (`SELECT 1`) | Stateless; owns connections, usage, games, daily/gallery, evals CLI |
 | Next.js web | `cd web; bun run dev` or standalone `node .next/standalone/server.js` | 3000 | `GET /` or `GET /gallery` | Better Auth + Drizzle auth migrations + `/api/arcade/*` rewrite to FastAPI |
 | External AI providers | OpenAI/Gemini/Anthropic/etc. | 443 | per-connection `POST /api/connections/{id}/test` | Only called with the user's decrypted key per request; never in CI/E2E |
+
+### Hosted (free tier, no card)
+
+| Service | Where | URL | Health check | Notes |
+|---|---|---|---|---|
+| Web | Vercel Hobby project `oneliner-arcade` (`prj_hRvuqE2XeZ37MIoN7v3HMtEiTdjc`, Root Directory `web`) | **https://oneliner-arcade.vercel.app** | `GET /`, `GET /api/health` | Next.js standalone build; auto-deploys `main`; production env vars only in Vercel Production |
+| API | Render free Docker web service `oneliner-arcade-api` (`srv-dcq759h42hec73aoevrg`, Singapore, root `api`) | **https://oneliner-arcade-api.onrender.com** | `GET /healthz`, `GET /readyz` | Stateless; sleeps after 15 min idle (~30-60 s cold start); `alembic upgrade head` on boot; auto-deploys `main` |
+| Postgres 17 | Neon project `oneliner-arcade` (`shiny-dream-52146875`, `aws-ap-southeast-1`, free org) | connection string only in hosts/env | via API `/readyz` | One database for `auth` + `public` schemas; free compute scales to zero when idle |
+| CI | GitHub Actions `.github/workflows/ci.yml` | repo Actions | 5 jobs | gitleaks, API, web, E2E, Docker image builds |
+| CD | GitHub Actions `.github/workflows/deploy.yml` + `scripts/smoke-live.ts` | repo Actions | commit SHA wait + 16-check live smoke | Runs on push `main` or manual dispatch |
 
 Local disposable Postgres pattern for tests/browser checks: run a throwaway container on port **5433** with `postgres:17`, set `DATABASE_URL` to it, run both migrations, and remove it with `docker rm -f -v` when done. Never delete the existing `oneliner-arcade-postgres` volume.
 
@@ -19,29 +31,34 @@ Local disposable Postgres pattern for tests/browser checks: run a throwaway cont
 
 | Variable | Required | Notes |
 |---|---|---|
-| `DATABASE_URL` | yes | Must be async SQLAlchemy URL: `postgresql+asyncpg://arcade:arcade@localhost:5432/arcade` |
-| `BETTER_AUTH_URL` | yes | Must exactly match web's value (`http://localhost:3000` locally). Used as JWT issuer + audience and JWKS base (`<url>/api/auth/jwks`) |
-| `CONNECTIONS_ENCRYPTION_KEY` | shared/prod yes | Base64-encoded 32 bytes or 64-char hex. Local dev falls back to a built-in non-secret key; generate with `python -c "import base64,secrets;print(base64.b64encode(secrets.token_bytes(32)).decode())"` |
+| `DATABASE_URL` | yes | Async SQLAlchemy URL locally. Hosted `postgresql://`/`postgres://` URLs with `sslmode`/`channel_binding` (Neon) are auto-normalized to `postgresql+asyncpg://...?ssl=...` by `Settings` |
+| `BETTER_AUTH_URL` | yes | Must exactly match web's value (`http://localhost:3000` locally, `https://oneliner-arcade.vercel.app` hosted). Used as JWT issuer + audience and default JWKS base (`<url>/api/auth/jwks`) |
+| `BETTER_AUTH_JWKS_URL` | no | Optional internal JWKS base; Docker Compose sets `http://web:3000` so the API container reaches web while JWT `iss`/`aud` stay public. Hosted Render uses `BETTER_AUTH_URL` directly |
+| `CONNECTIONS_ENCRYPTION_KEY` | shared/prod yes | Base64-encoded 32 bytes or 64-char hex. `APP_ENV=production` refuses to start with the built-in dev fallback. Generate with `python -c "import base64,secrets;print(base64.b64encode(secrets.token_bytes(32)).decode())"` |
 | `BETTER_AUTH_JWKS_CACHE_SECONDS` | no | Default 300 |
 | `BETTER_AUTH_JWKS_TIMEOUT_SECONDS` | no | Default 5 |
 | `DB_CONNECT_TIMEOUT_SECONDS` | no | Default 3 |
 | `LOG_LEVEL` | no | Default `INFO`; logs are JSON via structlog |
-| `APP_ENV`, `GIT_SHA` | no | Display/diagnostics only (`/healthz` returns `version`) |
+| `APP_ENV`, `GIT_SHA` | no | `APP_ENV=production` on Render. `GIT_SHA` defaults to `RENDER_GIT_COMMIT` in the container entrypoint and is returned as `/healthz` `version` |
 
 **Web (`web/.env.local`):**
 
 | Variable | Required | Notes |
 |---|---|---|
-| `DATABASE_URL` | yes | `postgresql://arcade:arcade@localhost:5432/arcade` (web normalises `postgresql+asyncpg://` too) |
-| `BETTER_AUTH_SECRET` | shared/prod yes | Long random string (`openssl rand -base64 32`); local fallback exists but never use it in a shared environment |
-| `BETTER_AUTH_URL` | yes | `http://localhost:3000` locally; must match API |
-| `API_URL` | no | FastAPI base for server-side fetches and `/api/arcade/*` rewrite; default `http://localhost:8000` |
-| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | no | Enables GitHub login when both set; OAuth callback `http://localhost:3000/api/auth/callback/github` |
+| `DATABASE_URL` | yes | `postgresql://arcade:arcade@localhost:5432/arcade` (web normalises `postgresql+asyncpg://` too); hosted uses the Neon connection string in Vercel Production |
+| `BETTER_AUTH_SECRET` | shared/prod yes | Long random string (`openssl rand -base64 32`); local fallback exists but never use it in a shared environment; hosted value lives only in Vercel Production |
+| `BETTER_AUTH_URL` | yes | `http://localhost:3000` locally, `https://oneliner-arcade.vercel.app` hosted; must match API |
+| `API_URL` | no | FastAPI base for server-side fetches and `/api/arcade/*` rewrite; default `http://localhost:8000`, hosted `https://oneliner-arcade-api.onrender.com`. **Baked into Next rewrites at build time** - change and redeploy |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | no | Enables GitHub login when both set; OAuth callback `http://localhost:3000/api/auth/callback/github` locally, `https://oneliner-arcade.vercel.app/api/auth/callback/github` hosted. Not configured on the live demo |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | no | Enables Google login when both set; callback `.../callback/google` |
 
-**Evals only:** `GEMINI_API_KEY` (or the env name passed to `--api-key-env`) is read in-process for live runs and never written to reports or printed. Manual GitHub workflow uses repository secret `GEMINI_API_KEY` (not configured in this local session).
+**Compose `prod` env (repo-root `.env`, template `.env.prod.example`):** `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, `CONNECTIONS_ENCRYPTION_KEY`, optional `GIT_SHA`. `vercel-build.mjs` reads Vercel's `VERCEL_ENV` (only `production` runs Drizzle migrations).
 
-Never commit `.env`, `.env.local`, real provider keys, tokens or OAuth secrets. `.env.example` files are templates only.
+**Hosted env stores:** Vercel Production holds `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `API_URL`; Render holds `APP_ENV=production`, `LOG_LEVEL=INFO`, `DATABASE_URL` (asyncpg form), `BETTER_AUTH_URL`, `CONNECTIONS_ENCRYPTION_KEY`. GitHub Actions holds no app/database secrets; `deploy.yml` only needs the public URLs.
+
+**Evals only:** `GEMINI_API_KEY` (or the env name passed to `--api-key-env`) is read in-process for live runs and never written to reports or printed. Manual GitHub workflow uses repository secret `GEMINI_API_KEY` (not configured in this local session; live runs were executed locally).
+
+Never commit `.env`, `.env.local`, `.env.prod`, real provider keys, tokens or OAuth secrets. `.env.example` and `.env.prod.example` are placeholders only. Live secrets were generated locally and written directly to host env stores - never printed or committed.
 
 ## 3. Start, stop and smoke-check locally
 
@@ -93,11 +110,39 @@ node .next/standalone/server.js
 
 Build with `API_URL` set to the target API: Next rewrites are compiled at build time. If you change `API_URL`, rebuild.
 
+### Production-style container stack (Compose `prod`)
+
+```powershell
+Copy-Item .env.prod.example .env   # fill fresh random BETTER_AUTH_SECRET + CONNECTIONS_ENCRYPTION_KEY (never commit .env)
+docker compose --profile prod up --build -d
+docker compose --profile prod ps   # postgres healthy, api healthy, web-migrate exited 0, web running
+bun scripts/smoke-live.ts          # 16 checks against http://localhost:3000 + http://localhost:8000
+docker compose --profile prod down # stops/removes containers; postgres-data volume is kept
+```
+
+What runs: `api` builds `api/Dockerfile`, its entrypoint applies Alembic migrations and starts uvicorn; `web-migrate` builds the web `migrate` stage and runs `bun run db:migrate` once; `web` builds the standalone Next server with build arg + runtime `API_URL=http://api:8000`. The API container uses `BETTER_AUTH_JWKS_URL=http://web:3000` for internal JWKS fetches while `BETTER_AUTH_URL=http://localhost:3000` stays the JWT issuer/audience.
+
+**Local gotcha:** if the existing local Postgres volume already has Better Auth `auth.jwks` rows encrypted with a different `BETTER_AUTH_SECRET`, sign-up/get-session returns 500 `Failed to decrypt private key`. Use the same secret as that data, clear `auth.jwks` on the disposable DB, or use a fresh database/volume; on hosted Neon the DB starts fresh with the generated secret.
+
+### Hosted deployment check
+
+```powershell
+curl.exe -s https://oneliner-arcade-api.onrender.com/readyz
+curl.exe -s https://oneliner-arcade.vercel.app/api/health
+$env:SMOKE_WEB_URL="https://oneliner-arcade.vercel.app"
+$env:SMOKE_API_URL="https://oneliner-arcade-api.onrender.com"
+$env:EXPECTED_SHA="<git sha>"   # optional; checks /healthz version and /api/health commit match
+bun scripts/smoke-live.ts
+```
+
+First request after 15 min idle may need ~30-60 s while Render wakes; Neon free compute may also resume on the first query.
+
 ## 4. Migrations and database operations
 
-- **API migrations (Alembic, `public` schema):** `cd api; uv run alembic upgrade head` (needs `DATABASE_URL`; use `postgresql+asyncpg://...`). Downgrade one step: `uv run alembic downgrade -1` only on disposable/local data; production rollbacks should prefer forward migrations/restore.
-- **Web auth migrations (Drizzle, `auth` schema):** `cd web; bun run db:migrate`. History lives in `drizzle/`.
-- Order does not matter (separate schemas); fresh database needs both. CI runs both before E2E.
+- **API migrations (Alembic, `public` schema):** `cd api; uv run alembic upgrade head` (needs `DATABASE_URL`; use `postgresql+asyncpg://...`). Downgrade one step: `uv run alembic downgrade -1` only on disposable/local data; production rollbacks should prefer forward migrations/restore. **Hosted:** `api/docker-entrypoint.sh` runs `alembic upgrade head` on every Render boot before uvicorn accepts requests; migrations are idempotent (no-op when current) and must stay additive/forward-only.
+- **Web auth migrations (Drizzle, `auth` schema):** `cd web; bun run db:migrate`. History lives in `drizzle/`. **Hosted:** `web/scripts/vercel-build.mjs` runs `bun run db:migrate` before `bun run build` only when `VERCEL_ENV=production` and `DATABASE_URL` is set; Vercel preview builds skip migrations. Compose `prod` runs the one-shot `web-migrate` service before web starts.
+- Order does not matter (separate schemas); fresh database needs both. CI runs both before E2E and tests.
+- **Hosted backup/restore:** Neon's console offers branch/restore features subject to the free plan limits; no automated backup job is configured in this repo. For an ad-hoc logical dump, run `pg_dump` from a machine with `pg_dump` using the Neon connection string stored in an env var (never paste it in chat or commit dumps); test restores on a Neon branch rather than overwriting the production branch. Dumps contain encrypted provider keys, prompts and user emails - treat as sensitive and encrypt at rest.
 - **Backup (local):**
   ```powershell
   docker exec oneliner-arcade-postgres pg_dump -U arcade -d arcade --format=custom --file=/tmp/arcade.dump
@@ -114,7 +159,7 @@ Build with `API_URL` set to the target API: Next rewrites are compiled at build 
   SELECT status, count(*) FROM public.usage_events GROUP BY status;
   ```
 - **Encryption key rotation:** `CONNECTIONS_ENCRYPTION_KEY` decrypts every stored provider key. Replacing it makes existing connection rows fail with `DecryptionError` (`409` on generation/test) until users delete and re-save connections. To rotate safely you need a re-encryption script that decrypts with the old key and re-encrypts with the new key in one transaction (not implemented yet; keep the old key safe until then). Losing the key makes provider keys unrecoverable — that is intentional; users re-enter keys.
-- **Changing `BETTER_AUTH_SECRET`** invalidates Better Auth sessions/keys; old JWTs fail until users sign in again.
+- **Changing `BETTER_AUTH_SECRET`** invalidates Better Auth sessions/keys; old JWTs fail until users sign in again. Better Auth encrypts its stored JWKS private key with this secret, so changing it requires clearing `auth.jwks` rows (or using a fresh database) as well as updating the Vercel Production env and redeploying. Keep the old secret available until the switch is verified.
 - **Cleanup in local tests:** remove only disposable containers (`docker rm -f -v <name>`) and truncate disposable DB rows; never touch `oneliner-arcade-postgres` volume unless intentionally resetting local dev data.
 
 ## 5. Logs and observability
@@ -122,6 +167,8 @@ Build with `API_URL` set to the target API: Next rewrites are compiled at build 
 - FastAPI emits one JSON line per request: `{"method","path","status_code","duration_ms","event":"http_request","request_id",...}`. It accepts `X-Request-Id` matching `[A-Za-z0-9._-]{1,64}` or generates a UUID, and echoes it on the response. Bodies, prompts and headers are not logged.
 - Each request log has `request_id`; grep logs by `request_id` or `path`/`status_code`. Connection test results and usage events are in Postgres, not logs.
 - Web logs go to stdout (Next errors/startup). Browser CSP violations appear as console errors/`securitypolicyviolation`; Playwright fails E2E if any CSP violation happens.
+- **Hosted:** Render dashboard `oneliner-arcade-api` logs/events (build, deploy, runtime; structured JSON API logs; no bodies/prompts/headers), Vercel project `oneliner-arcade` deployment + function logs, GitHub Actions `Deploy` run logs (poll output shows only `/healthz` and `/api/health` JSON), and Neon console monitoring/query stats. No Sentry/uptime monitor is configured for this project; the Deploy workflow is deploy-time verification, not continuous monitoring.
+- `/api/health` (web) returns `{ "status": "ok", "commit": "<sha>" }` and is the deploy commit probe; API `/healthz` returns `version` = Render `RENDER_GIT_COMMIT` (via `GIT_SHA`).
 - Provider errors are normalized to safe messages/codes (`auth_error`, `config_error`, `bad_request`, `rate_limited`, `timeout`, `upstream_unavailable`, `not_found`, etc.); never echo raw upstream bodies in incident notes.
 
 ## 6. Incident playbooks
@@ -153,13 +200,21 @@ Build with `API_URL` set to the target API: Next rewrites are compiled at build 
 - Dates and voting windows are **UTC** (`utc_today`). After 00:00 UTC yesterday is closed; future dates 404. Submissions: one per user per day, only today, only owned published games. Votes: once per game per player; own game rejected with 400.
 - Public daily boards are anonymous: after reload the vote button shows neutral even if the vote exists; clicking again toggles it (known limitation).
 
+### Hosted deployment (Vercel / Render / Neon) issues
+- **Deploy workflow stuck or failed:** check the Render service events (`oneliner-arcade-api`) and Vercel deployment list for `oneliner-arcade`. The workflow polls API `/healthz` for up to 15 minutes and web `/api/health` for up to 10 minutes, comparing the commit SHA (`a567821...` style full SHA), then runs `smoke-live.ts` with `EXPECTED_SHA`. Re-run it from GitHub Actions (`workflow_dispatch`). If `/api/health` still reports an old commit, Vercel did not deploy the push: inspect its build logs (most common causes: a failed `db:migrate` step in production build, missing production env var, or Next build error). If `/healthz` reports an old version or 502, Render's Docker build or startup failed: check Render build logs (uv lockfile install, Dockerfile) and runtime logs (Alembic error, missing `CONNECTIONS_ENCRYPTION_KEY`, Neon URL problem).
+- **First request slow / 502 / 503 after idle:** Render free web services sleep after 15 minutes and Neon free compute scales to zero. The first request can take ~30-60 s; retry once or check `https://oneliner-arcade-api.onrender.com/healthz` in a browser. If `/healthz` is 200 but `/readyz` is 503, the API cannot reach Postgres (Neon project paused/limit or wrong `DATABASE_URL`); verify the Neon project is active and the Render env URL is set (normalization is automatic). If Render logs show a crash loop, check env vars and redeploy.
+- **Hosted auth 401/503 (`/api/arcade/me`):** `BETTER_AUTH_URL` must be exactly `https://oneliner-arcade.vercel.app` on **both** Render and Vercel; FastAPI fetches JWKS from `<BETTER_AUTH_URL>/api/auth/jwks` over the public internet. If `/api/auth/jwks` is up but FastAPI returns `503 Retry-After: 5`, check Render outbound connectivity/logs; JWKS cache is 300 s and refreshes on unknown `kid`. Vercel preview deployments (`*.vercel.app` preview URLs) do not have production env vars and are build-only - use the production URL.
+- **Changing env vars on Render:** use the Render dashboard (or MCP `update_environment_variables`) and let it redeploy; the new env takes effect on the next deploy/boot. On Vercel, changing `API_URL` requires a redeploy because Next rewrites are baked at build time; `BETTER_AUTH_SECRET`/`DATABASE_URL` changes take effect on the next deployment.
+- **Rollback:** Render dashboard → service `oneliner-arcade-api` → Deploys → roll back/redeploy the previous working deploy; Vercel dashboard → project `oneliner-arcade` → Deployments → promote/roll back to the previous production deployment. Database migrations are forward-only: deploy additive fixes, or restore a Neon branch if data is corrupted. Keep the previous encryption/auth secrets until the rollback/rotation is verified.
+- **Synthetic smoke users:** each live smoke run signs up one `smoke+<timestamp>-<random>@example.com` user and creates/deletes a fake connection. Harmless rows accumulate in `auth.user`; clean up with Neon SQL if desired (`DELETE FROM auth.user WHERE email LIKE 'smoke+%@example.com'` cascades to `auth.session`/`auth.account`, while public rows are not FK-linked to auth users; confirm the filter first).
+
 ### E2E or CI failures
 - **Web unit:** `cd web; bun run test` (runs `bun test src`; Playwright specs live in `web/e2e` and must not be run by Bun).
 - **Playwright locally:** needs both migrations on `DATABASE_URL`, `.next` build, and env `BETTER_AUTH_URL=http://127.0.0.1:3000`; Playwright starts `tests.mock_app` API and standalone web itself. `bunx playwright install chromium` once. Use `E2E_EXTERNAL_SERVERS=1` if you start servers yourself.
 - **CI e2e job:** fails in migrations if API gets the web (sync) `DATABASE_URL`; API must use `postgresql+asyncpg://`, web `postgresql://`. Build must have `API_URL=http://127.0.0.1:8000`.
 - **Playwright helpers:** E2E uses unique emails + token prompts; single worker keeps daily board deterministic. Tests tolerate extra local rows by scoping selectors to their own cards/tokens. If CI retries after a failure, new users are created each attempt.
 - **Axe/CSP failures:** check `playwright-report` artifact / `test-results/*/error-context.md`; fix markup roles, link underlines, focus trap/focus restoration, or update CSP only for same-origin/data:/blob: resources and keep `public.spec.ts` header assertions in sync.
-- **Secret scan:** gitleaks scans PR commits; never inline literal key-like strings in tests (use `testProviderKey()`); `.gitleaks.toml` has an exact allowlist for two historical fake E2E strings only.
+- **Secret scan:** gitleaks scans PR commits; never inline literal key-like strings in tests (use `testProviderKey()`); `.gitleaks.toml` has an exact allowlist only for two historical fake E2E strings and two removed local-dev/test base64 constants (never real secrets).
 
 ### Eval gate failures
 - **Offline CI gate** must stay deterministic (`MockProvider`): `cd api; uv run python -m evals.run --provider mock --out evals/reports/baseline-offline-mock.json --markdown evals/reports/baseline-offline-mock.md`. If prompt/schema/mock changes alter metrics or cases, regenerate both committed baseline files and verify `tests/test_evals.py::test_committed_offline_baseline_matches_a_fresh_mock_run`. Never edit baselines by hand.
@@ -167,20 +222,48 @@ Build with `API_URL` set to the target API: Next rewrites are compiled at build 
 - **Prompt variants:** `--prompt-variant baseline|compact|strict`. `baseline` is production; `compact` uses a short field cheat-sheet (fewer tokens, lower schema validity in live tests); `strict` adds a self-check block (higher schema validity, more tokens). Compare reports with `uv run python -m evals.compare --out <md> <reports...>`.
 - If live models change behavior, rerun and commit a new dated comparison rather than overwriting historical numbers.
 
-## 7. Deploy checklist (for Session 18; not yet automated)
+## 7. Hosted deployment and CD (Session 18)
 
-1. Rotate/generate real `BETTER_AUTH_SECRET` + `CONNECTIONS_ENCRYPTION_KEY`; store only in host/CI secret stores. Keep Postgres backups encrypted.
-2. Run API Alembic migrations and web Drizzle migrations **before** switching traffic (use a one-off release step).
-3. Build web with production `API_URL`; deploy API (stateless, health `/healthz`/`/readyz`) and web (Vercel or container); set exact shared `BETTER_AUTH_URL` and `API_URL`.
-4. Ensure provider OAuth callbacks and CORS/cookie settings use the public origin (HTTPS; HSTS is already sent).
-5. Add per-IP edge rate limiting/WAF for public routes (app only enforces per-user generation limits today).
-6. Smoke test: `/healthz`, `/readyz`, `/`, `/gallery`, `/daily`, sign-up/login, add masked key + Test, generate a small game, publish, share metadata + OG PNG, daily submit/vote, dashboard alert.
-7. Rollback: redeploy previous web/API build; forward-only DB migrations (prefer additive changes) or restore latest backup if data is corrupted. Keep previous encryption/auth secrets available until rotation is verified.
+### Hosted resources
+
+| Piece | Provider / id | Notes |
+|---|---|---|
+| Web | Vercel Hobby `oneliner-arcade` (`prj_hRvuqE2XeZ37MIoN7v3HMtEiTdjc`), Root Directory `web` | https://oneliner-arcade.vercel.app; `web/vercel.json` build/install commands; auto-deploys `main` |
+| API | Render free Docker web service `oneliner-arcade-api` (`srv-dcq759h42hec73aoevrg`), Singapore, root `api` | https://oneliner-arcade-api.onrender.com; health check `/healthz`; auto-deploys `main`; sleeps after 15 min idle |
+| Database | Neon free Postgres 17 project `oneliner-arcade` (`shiny-dream-52146875`), `aws-ap-southeast-1` | One database for `auth` + `public` schemas; compute scales to zero when idle |
+| Docker images | `api/Dockerfile`, `web/Dockerfile` | Built in CI `docker` job and tested locally with Compose `prod` |
+| CD | `.github/workflows/deploy.yml` | On push `main` / manual: wait for commit SHA on both services, then live smoke |
+
+Secrets: generated locally (32 random bytes base64 for `BETTER_AUTH_SECRET` and `CONNECTIONS_ENCRYPTION_KEY`), written only to Render/Vercel env stores and never committed or printed. No GitHub Actions secrets are needed for deployment; the optional `GEMINI_API_KEY` repo secret for `.github/workflows/eval-live.yml` is still unset.
+
+### How a deploy flows
+
+1. Open PR → CI runs 5 jobs: Secret scan (gitleaks), API (ruff/mypy/pytest 281 + offline eval gate), Web (lint/typecheck/205 tests/build/auth smoke), E2E (Playwright 8 + axe/CSP), Docker images build. First four are required checks on `main`; Docker build is advisory.
+2. Squash merge to `main` → Vercel auto-deploys the web project (production build runs `bun run db:migrate` first via `vercel-build.mjs` then `next build`); Render auto-deploys the API Docker image (entrypoint runs `alembic upgrade head` then uvicorn).
+3. `deploy.yml` polls `https://oneliner-arcade-api.onrender.com/healthz` until `version == GITHUB_SHA` (60 attempts × ~15 s) and `https://oneliner-arcade.vercel.app/api/health` until `commit == GITHUB_SHA` (40 attempts × ~15 s), then runs `bun scripts/smoke-live.ts` with `EXPECTED_SHA`.
+4. Live smoke (16 checks): API `/healthz`, `/readyz`, 401 guard; web `/`, `/gallery`, `/daily`, `/login`, `/register`, `/engine`, `/icon.svg`; CSP (no `unsafe-eval`), HSTS, X-Frame-Options DENY, nosniff; Better Auth JWKS; Next rewrites → FastAPI (gallery/daily/leaderboard + 401 guard); sign-up → session → JWT → FastAPI `/api/arcade/me`; provider catalog (9); encrypted connection create → masked → delete; usage summary.
+
+### First live deploy record (30 Dec 2026)
+
+- Commit `a567821bffaeb70a64fbf756ab2c45540836f944` (Session 18 feature PR #37) deployed live; **Deploy workflow #1 passed** and **CI #79 passed** on `main`.
+- `scripts/smoke-live.ts` passed **16/16 checks** against the hosted URLs (run locally and in the Deploy workflow).
+- Local verification before merge: API **274 unit + 7 Postgres = 281**; web **205** unit/component tests; Playwright **8**; Docker builds (API `559 MB`, web `301 MB`); Compose `prod` stack + live smoke **16/16**.
+- Honest scope: live smoke creates a synthetic user and fake connection (create/delete) and does **not** call a real AI provider. The full BYOK generation → publish → share/OG → daily vote flow is covered by local MockProvider E2E and earlier local browser checks. To verify on the live demo, sign in on the web URL, add your own provider key under `/play` → AI Connections, Test it, generate a game, publish, open the share page/OG image, like/remix, submit/vote on `/daily`, and set a usage limit/alert in `/dashboard`.
+
+### Rollback and rotation
+
+- **Rollback:** Vercel dashboard → `oneliner-arcade` → Deployments → promote/roll back to the previous production deployment; Render dashboard → `oneliner-arcade-api` → Deploys → roll back/redeploy the previous deploy. Migrations are forward-only: ship additive fixes or restore a Neon branch if data is corrupted. Keep previous secrets until rollback is verified.
+- **Rotate `CONNECTIONS_ENCRYPTION_KEY`:** requires re-encrypting stored connections (no script yet; users re-save keys). Update the Render env var and redeploy; old rows fail with safe 409 until re-saved.
+- **Rotate `BETTER_AUTH_SECRET`:** update the Vercel env var, clear `auth.jwks` rows (or fresh DB; Better Auth encrypts its JWKS private key with the secret), redeploy; sessions invalidate and users sign in again.
+- **Cost guardrails:** stay on free plans only; do not create paid Render/Vercel/Neon resources or custom domains without owner approval. No paid monitoring/backups configured.
 
 ## 8. Known operational limits
 
 - Single Postgres dependency; no Redis/queue by design (generation is synchronous per request, watch provider latency/timeouts at scale).
-- Per-user usage limits cover cost control, but there is no global/IP rate limit or CAPTCHA yet — add at the edge before a large public launch.
+- **Free-tier hosting:** Render API sleeps after 15 min idle (~30-60 s cold start), Neon free compute scales to zero, Render free instances have 512 MB RAM and shared CPU, and Render/Vercel/Neon free tiers have usage limits. Not sized for public launch traffic; move to a paid instance or add rate limits/caching before promoting widely.
+- Per-user usage limits cover cost control, but there is no global/IP rate limit, WAF or CAPTCHA yet - add at the edge before a large public launch.
 - Public OG image route is generated on demand; add CDN/cache headers if traffic grows.
 - Free provider tiers can rate-limit or change model ids; always verify a model with a tiny call and keep model ids in provider presets configurable.
-- No email verification/password reset or automated backups in the local build; add for production.
+- No email verification/password reset/MFA, no self-service account deletion/export, no automated backup schedule, no continuous uptime/error monitoring (no Sentry for OneLine Arcade), no browser OAuth providers configured on the live demo yet. Add these before a real public launch.
+- The live smoke test does not call any AI provider (BYOK only, no server-owned key); real-provider generation is verified manually with a user key and locally with MockProvider E2E.
+- Vercel preview deployments do not have production secrets and are build-only; use the production domain for real testing.
