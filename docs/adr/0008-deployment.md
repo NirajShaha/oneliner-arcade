@@ -76,9 +76,13 @@ one Postgres database.
    read -> delete, usage summary, and public gallery/daily/leaderboard. It
    never prints keys, tokens, cookies or passwords.
 7. **CD (`deploy.yml`):** on push to `main` (and manual dispatch) Render and
-   Vercel auto-deploy; the workflow polls `API_URL/healthz` and
-   `WEB_URL/api/health` until they report the pushed commit SHA (15 min API,
-   10 min web), then runs `scripts/smoke-live.ts` with `EXPECTED_SHA`. CI adds
+   Vercel auto-deploy. The workflow is path-aware: if `api/` changed it polls
+   `API_URL/healthz` until `version` is the pushed SHA (15 min); if `web/`
+   changed it polls `WEB_URL/api/health` until `commit` is the pushed SHA
+   (10 min); unchanged folders only get a health check (Render's root dir
+   `api` skips docs-only pushes; Vercel redeploys main). Then it runs
+   `scripts/smoke-live.ts` with `EXPECTED_API_SHA`/`EXPECTED_WEB_SHA` (manual
+   dispatch runs health checks + smoke without exact-SHA waits). CI adds
    a `docker` job that builds both images on every PR to keep the Dockerfiles
    honest. Rollback is a redeploy of the previous Render/Vercel build; DB
    migrations are forward-only, so fixes are additive or a backup restore.
