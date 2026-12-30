@@ -9,10 +9,12 @@ Offline gate (deterministic mock provider, default):
 Manual live run (Gemini key from an env var, never printed/logged):
 
     set GEMINI_API_KEY in the environment
-    uv run python -m evals.run --provider gemini --model gemini-3.8-flash \
+    uv run python -m evals.run --provider gemini --model gemini-3.5-flash-lite \
+        --prompt-variant baseline \
         --out evals/reports/live-gemini.json --markdown evals/reports/live-gemini.md \
         --min-schema 0.9 --min-playability 0.9 --min-safety 0.95 \
-        --min-template-accuracy 0.8 --max-error-rate 0.1
+        --min-template-accuracy 0.8 --max-error-rate 0.1 \
+        --retry-attempts 4 --retry-backoff-seconds 8 --delay-seconds 4
 """
 
 import argparse
@@ -23,6 +25,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
+from app.prompt_builder import PROMPT_VARIANTS, PromptVariant
 from app.providers.base import Provider
 from app.providers.mock import MockProvider
 from app.providers.registry import build_provider
@@ -54,6 +57,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--provider", choices=("mock", "gemini"), default="mock")
     parser.add_argument("--model", default=None)
+    parser.add_argument(
+        "--prompt-variant",
+        choices=PROMPT_VARIANTS,
+        default="baseline",
+        help="Prompt template variant to evaluate",
+    )
     parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET_PATH)
     parser.add_argument(
         "--out",
@@ -78,6 +87,24 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-template-accuracy", type=float, default=1.0)
     parser.add_argument("--min-expectation", type=float, default=1.0)
     parser.add_argument("--max-error-rate", type=float, default=0.0)
+    parser.add_argument(
+        "--retry-attempts",
+        type=int,
+        default=1,
+        help="Attempts per case for transient provider errors (retryable only)",
+    )
+    parser.add_argument(
+        "--retry-backoff-seconds",
+        type=float,
+        default=0.0,
+        help="Base backoff between retries; doubles each attempt",
+    )
+    parser.add_argument(
+        "--delay-seconds",
+        type=float,
+        default=0.0,
+        help="Pause between cases to stay inside free-tier rate limits",
+    )
     return parser
 
 
@@ -121,17 +148,26 @@ def _thresholds_from_args(args: argparse.Namespace) -> GateThresholds:
 async def run_from_args(
     args: argparse.Namespace,
 ) -> tuple[EvalReport, Path, Path]:
+    if args.retry_attempts < 1:
+        raise ValueError("--retry-attempts must be at least 1.")
+    if args.retry_backoff_seconds < 0 or args.delay_seconds < 0:
+        raise ValueError("Retry backoff and delay seconds cannot be negative.")
     cases = load_dataset(args.dataset)
     provider, mode, provider_name, model = resolve_provider(args)
     thresholds = _thresholds_from_args(args)
+    prompt_variant: PromptVariant = args.prompt_variant
     report = await run_evaluation(
         cases,
         provider,
         mode=mode,
         provider_name=provider_name,
         model=model,
+        prompt_variant=prompt_variant,
         dataset_label=_dataset_label(args.dataset),
         thresholds=thresholds,
+        retry_attempts=args.retry_attempts,
+        retry_backoff_seconds=args.retry_backoff_seconds,
+        delay_seconds=args.delay_seconds,
     )
     out_path: Path = args.out or (REPORTS_DIR / f"latest-{provider_name}.json")
     markdown_path: Path = args.markdown or out_path.with_suffix(".md")
@@ -150,14 +186,16 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     metrics = report.metrics
     status_word = "PASS" if report.gate.passed else "FAIL"
+    retries = sum(max(0, case.attempts - 1) for case in report.cases)
     print(
-        f"Eval gate {status_word}: "
+        f"Eval gate {status_word} [{report.model} / {report.prompt_variant}]: "
         f"schema {metrics.schema_valid_count}/{metrics.total_cases}, "
         f"playable {metrics.simulator_playable_count}/{metrics.schema_valid_count}, "
         f"safe {metrics.safety_pass_count}/{metrics.total_cases}, "
         f"template {metrics.template_correct_count}/{metrics.template_labeled_count}, "
         f"tokens {metrics.total_tokens}, "
-        f"avg latency {metrics.avg_latency_ms} ms"
+        f"avg latency {metrics.avg_latency_ms} ms, "
+        f"retries {retries}"
     )
     if not report.gate.passed:
         for check in report.gate.checks:

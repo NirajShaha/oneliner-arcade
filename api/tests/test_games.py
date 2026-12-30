@@ -861,7 +861,8 @@ def test_remix_copies_public_game_without_usage_or_provider_call(env: GameEnv) -
     assert remix["tagline"] == source["tagline"]
     assert remix["template"] == source["template"]
     assert remix["spec"] == source["spec"]
-    assert remix["prompt"] == source["prompt"]
+    assert remix["prompt"] == f"Remix of {source['title']}"
+    assert remix["prompt"] != source["prompt"]
     assert remix["creator_name"] == "Grace Hopper"
     assert remix["plays"] == 0
     assert remix["likes"] == 0
