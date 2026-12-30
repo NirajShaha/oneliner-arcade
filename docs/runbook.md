@@ -191,7 +191,8 @@ First request after 15 min idle may need ~30-60 s while Render wakes; Neon free 
 - `409` connection/key decryption: re-save the connection (master key changed/corrupt row).
 - `400 auth_error/config_error/bad_request/not_found/billing_error`: wrong key, wrong model id, unsupported base URL/account id, or provider account needs credits/billing (HTTP 402). Fix connection config or top up the provider; `POST /api/connections/{id}/test` uses a tiny JSON request with a 1024-token output cap (enough for reasoning models; an empty answer with finish_reason length means the provider used the whole cap on reasoning - raise the cap if needed).
 - `502 upstream_unavailable/timeout`: provider down/rate limited; retry later or switch model/provider.
-- `422 generation_failed`: model output failed validation/playability after one repair retry — safe to retry; details list errors (no raw key).
+- `502 invalid_response` / "returned an empty answer (output token limit reached)": a reasoning model spent the whole output cap on hidden reasoning (FreeAI `auto/coding:free` did this at the old 2500 generation / 16 test caps). OpenAI-compatible generation now defaults to `max_tokens=8192` and connection test to 1024; if a provider still returns length-only output, raise its budget or use a faster model route (`auto/chat:free`).
+- `422 generation_failed`: model output failed validation/playability after one repair retry - safe to retry; details list errors (no raw key).
 - `422` prompt validation: idea must be 3-500 chars after whitespace cleanup.
 
 ### Daily/gallery looks empty
